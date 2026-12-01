@@ -17,7 +17,7 @@ git pull
 2. 运行单元测试（无 GPU）：
 
 ```bash
-python -m unittest tests.test_retrieval_deployment -v
+python -m unittest discover -s tests -p "test_retrieval_deployment.py" -v
 ```
 
 3. 若检索服务当前**仍在运行**，在厂内机器上执行：
