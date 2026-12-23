@@ -1,0 +1,22 @@
+{
+  "protocol": "PCR_placebo_controlled_replay_v1",
+  "seed": 20261022,
+  "target_turns": [
+    1,
+    2
+  ],
+  "arm_group": "as3",
+  "agent": {
+    "temperature": 0.0,
+    "seed": 42,
+    "max_context_tokens": 8192,
+    "max_generation_tokens_per_turn": 512,
+    "max_search_turns": 4,
+    "prompt_variant": "bounded"
+  },
+  "retrieval": {
+    "visible_top_k": 3,
+    "candidate_top_k": 20
+  },
+  "scope": "AS3 part A: clean_a/b, perm_1, reflect and its filler (reproduction), five reflect-length filler texts, both prompts without the protocol sentence, two rewordings of each prompt, every prompt with its own token-matched filler; all degraded H1 states plus 100 stable states per agent. See research/AS3_PROTOCOL.md."
+}

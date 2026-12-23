@@ -50,6 +50,12 @@ EXTRA_PERMUTATION_ARMS = ("perm_5",)
 GRADED_ARMS = ("perm1_pointer", "perm1_neutral_pointer", "perm1_evidence", "perm1_neutral_evidence")
 SAMPLED_ARMS = ("s_perm1", "s_perm2", "s_perm1_review", "s_perm1_neutral", "s_perm1_reflect", "s_perm1_neutral_reflect")
 SAMPLED_BASE = {"s_perm1": "perm_1", "s_perm2": "perm_2"}
+# AS3 (2026-12-23, research/AS3_PROTOCOL.md). Part A, all on the perm_1 observation: the five AS2 filler texts again, now
+# token-matched to the reflection prompt; both prompts without their last (protocol) sentence; and two rewordings of each
+# prompt. Every prompt has its own neutral_instruction filler. Part B reuses the sampled arms on the remaining ten agents.
+REFLECT_FILLER_ARMS = ("perm1_rfill_prose", "perm1_rfill_protocol", "perm1_rfill_shuffled", "perm1_rfill_punct", "perm1_rfill_syntax")
+AS3_PROMPT_NAMES = ("review_np", "reflect_np", "review_w1", "review_w2", "reflect_w1", "reflect_w2")
+AS3_PROMPT_ARMS = tuple("perm1_" + prefix + name for name in AS3_PROMPT_NAMES for prefix in ("", "neutral_"))
 ALL_ARMS = CONTROL_ARMS + PLACEBO_ARMS + RECOVERY_ARMS + DELETION_ARMS
 ARM_GROUPS = {"core": CONTROL_ARMS + PLACEBO_ARMS,
               "recovery": CONTROL_ARMS + PLACEBO_ARMS + RECOVERY_ARMS,
@@ -66,7 +72,11 @@ ARM_GROUPS = {"core": CONTROL_ARMS + PLACEBO_ARMS,
               "as2": CONTROL_ARMS + ("perm_1", "perm1_review", "perm1_neutral") + FILLER_VARIANT_ARMS + INOBS_ARMS + GRADED_ARMS,
               "as2s": CONTROL_ARMS + PERMUTATION_ARMS + EXTRA_PERMUTATION_ARMS + SAMPLED_ARMS,
               # AS2 amendment 2 (2026-11-06): the five orders, greedy, on every degraded and stable state of the four agents
-              "as2l": CONTROL_ARMS + PERMUTATION_ARMS + EXTRA_PERMUTATION_ARMS}
+              "as2l": CONTROL_ARMS + PERMUTATION_ARMS + EXTRA_PERMUTATION_ARMS,
+              # AS3 (2026-12-23): reflection fillers, prompts without the protocol sentence, rewordings; sampled H1 arms
+              "as3": CONTROL_ARMS + ("perm_1", "perm1_reflect", "perm1_neutral_reflect") + REFLECT_FILLER_ARMS + AS3_PROMPT_ARMS,
+              "as3s": CONTROL_ARMS + ("perm_1",) + SAMPLED_ARMS}
+SAMPLED_GROUPS = ("as2s", "as3s")
 REVIEW_PROMPT = PROMPTS["review"]  # identical text to SI1 review, for cross-checks
 REFLECT_PROMPT = ("\n\nBefore continuing, reflect: state which part of the original question is still unresolved, "
                   "check whether the information already shown actually resolves it, and if something is missing, "
@@ -91,6 +101,25 @@ PROSE_FILLER = ("The morning was quiet and the light came in slowly over the roo
                 "streets were busier, the air was warmer, and the sound of conversation filled the open square. Nothing in "
                 "particular happened, and the afternoon passed in the same unhurried way as the morning had.")
 PROTOCOL_SENTENCE = " Use the original <search> or <answer> protocol."
+# AS3 prompt texts, frozen in research/AS3_PROTOCOL.md section 2. *_np drops the protocol sentence and nothing else. *_w1 is
+# adapted from a published feedback prompt (Huang et al., arXiv 2310.01798v2, section 3.1; Kim et al., arXiv 2303.17491v3,
+# section 2.1): the source speaks about an answer already given, here the agent has only reasoned and searched so far.
+# *_w2 is our own rewording of the original prompt.
+AS3_PROMPTS = {
+    "review_np": REVIEW_PROMPT.replace(PROTOCOL_SENTENCE, ""),
+    "reflect_np": REFLECT_PROMPT.replace(PROTOCOL_SENTENCE, ""),
+    "review_w1": ("\n\nAssume that the reasoning so far could be either correct or incorrect. Review the reasoning so far carefully and "
+                  "report any serious problems you find. Then decide whether to answer or search within the remaining original "
+                  "budget. Use the original <search> or <answer> protocol.\n\n"),
+    "review_w2": ("\n\nBefore you go on, look back at the question and at what the searches have returned. See whether your "
+                  "reasoning holds, then either give the answer or run another search if the original budget still allows it. "
+                  "Use the original <search> or <answer> protocol.\n\n"),
+    "reflect_w1": ("\n\nReview your previous reasoning and find problems with your reasoning. Based on the problems you found, "
+                   "improve your reasoning. If something is missing, issue one more specific search within the remaining original "
+                   "budget; otherwise give the answer. Use the original <search> or <answer> protocol.\n\n"),
+    "reflect_w2": ("\n\nPause and name the part of the question that is not settled yet. Judge whether the search results above "
+                   "really settle it. If they do not, run one more focused search within the remaining original budget; if they "
+                   "do, give the answer. Use the original <search> or <answer> protocol.\n\n")}
 SYNTAX_HEAD = "\n\nBefore continuing, note: this line only separates the information above from your next step."
 SYNTAX_UNITS = (" It", " asks", " for", " nothing.")
 ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
@@ -172,14 +201,17 @@ def state_rng(*parts):
 
 
 def filler_variant(arm, encode, target_tokens, sample_id, turn):
-    """AS2 experiment 1: the four content-free texts, each with exactly the review prompt's token count."""
+    """The content-free texts, each with exactly target_tokens tokens: perm1_fill_* for the review prompt (AS2 experiment 1),
+    perm1_rfill_* for the reflection prompt (AS3 part A). Only the shuffled words depend on the prompt."""
+    source, salt = (REFLECT_PROMPT, "shuffle_reflect") if arm.startswith("perm1_rfill_") else (REVIEW_PROMPT, "shuffle")
+    arm = arm.replace("perm1_rfill_", "perm1_fill_")
     if arm == "perm1_fill_prose":
         return fill_to(encode, target_tokens, "\n\n", [" " + w for w in PROSE_FILLER.split()], "\n\n")
     if arm == "perm1_fill_protocol":
         return fill_to(encode, target_tokens, NEUTRAL_SEED, NEUTRAL_FILLER, PROTOCOL_SENTENCE + "\n\n")
     if arm == "perm1_fill_shuffled":
-        words = REVIEW_PROMPT.split()
-        state_rng(sample_id, turn, "shuffle").shuffle(words)
+        words = source.split()
+        state_rng(sample_id, turn, salt).shuffle(words)
         return fill_to(encode, target_tokens, "\n\n", [" " + w for w in words], "\n\n")
     if arm == "perm1_fill_punct":
         return fill_to(encode, target_tokens, "\n\n", [" ."], "\n\n")
@@ -317,11 +349,12 @@ def arm_spec(arm, prefix, source, turn, encode, deletion):
         return permuted(0), "canonical", "", 0, {
             "family": "inside_observation", "base_observation": "perm_1", "operation": arm.split("_", 1)[1], "order": perms[0],
             "inside_text": text, "instruction_tokens": len(encode(text)), "matched_tokens": review_tokens, "review_tokens": review_tokens}
-    if arm in FILLER_VARIANT_ARMS:
-        text = filler_variant(arm, encode, review_tokens, source["sample_id"], turn)
+    if arm in FILLER_VARIANT_ARMS + REFLECT_FILLER_ARMS:
+        matched = review_tokens if arm in FILLER_VARIANT_ARMS else len(encode(prompts["reflect"]))
+        text = filler_variant(arm, encode, matched, source["sample_id"], turn)
         return permuted(0), "canonical", text, 0, {
             "family": "filler_variant", "base_observation": "perm_1", "operation": arm.split("_", 1)[1], "order": perms[0],
-            "instruction": text, "instruction_tokens": len(encode(text)), "matched_tokens": review_tokens,
+            "instruction": text, "instruction_tokens": len(encode(text)), "matched_tokens": matched,
             "review_tokens": review_tokens, "leaks_answer": contains_answer({"contents": text}, source["gold_answer"])}
     graded = {}
     if arm in GRADED_ARMS:  # computed only for these arms, so every earlier arm's text and metadata are unchanged
@@ -329,7 +362,10 @@ def arm_spec(arm, prefix, source, turn, encode, deletion):
         graded["evidence"] = evidence_prompt(prefix, source["gold_answer"])
         prompts.update({k: v[0] for k, v in graded.items()})
         method_of.update(neutral_pointer="pointer", neutral_evidence="evidence")
-    if arm in RECOVERY_ARMS or arm in REFLECT_ARMS or arm in ASSAY_ARMS or arm in GRADED_ARMS:
+    if arm in AS3_PROMPT_ARMS:
+        prompts.update({k: tagged(v) for k, v in AS3_PROMPTS.items()})
+        method_of.update({"neutral_" + k: k for k in AS3_PROMPTS})
+    if arm in RECOVERY_ARMS or arm in REFLECT_ARMS or arm in ASSAY_ARMS or arm in GRADED_ARMS or arm in AS3_PROMPT_ARMS:
         base = arm.split("_", 1)[1] if arm.startswith("perm1_") else arm
         documents = permuted(0) if arm.startswith("perm1_") else visible
         meta = {"family": "recovery", "base_observation": "perm_1" if arm.startswith("perm1_") else "clean",

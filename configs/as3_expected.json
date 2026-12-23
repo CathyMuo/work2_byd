@@ -1,0 +1,22 @@
+{
+  "note": "Frozen before any AS3 run: per-agent counts of the finished H1 runs (exact match). states = states with exact controls; degraded = original order right, first reordering wrong; stable = both right. The selection takes every degraded state and the first 100 stable states in sha256(20261022:sample_id|turn) order. Checked by work2/as3_check.py.",
+  "stable_sample": 100,
+  "wrong_sample": 0,
+  "totals": {"states": 41467, "degraded": 1634, "stable": 12671, "selected_states": 3034},
+  "agents": {
+    "v03_3b_ppo": {"states": 3439, "degraded": 122, "stable": 978},
+    "v03_3b_grpo": {"states": 2433, "degraded": 125, "stable": 616},
+    "v01_7b_ppo": {"states": 3260, "degraded": 110, "stable": 726},
+    "v03_7b_ppo": {"states": 3450, "degraded": 138, "stable": 1194},
+    "v03_7b_grpo": {"states": 2878, "degraded": 113, "stable": 911},
+    "v03_7b_it_grpo": {"states": 2745, "degraded": 136, "stable": 696},
+    "v03_14b_ppo": {"states": 3429, "degraded": 105, "stable": 1225},
+    "v03_14b_it_grpo": {"states": 2899, "degraded": 99, "stable": 1041},
+    "v03_32b_grpo": {"states": 3029, "degraded": 137, "stable": 1105},
+    "zs_llama32_3b": {"states": 1725, "degraded": 47, "stable": 372},
+    "zs_qwen25_7b": {"states": 2068, "degraded": 93, "stable": 455},
+    "stepsearch_7b": {"states": 3288, "degraded": 102, "stable": 959},
+    "research_7b": {"states": 3443, "degraded": 163, "stable": 1149},
+    "research_32b": {"states": 3381, "degraded": 144, "stable": 1244}
+  }
+}

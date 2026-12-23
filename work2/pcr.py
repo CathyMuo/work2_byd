@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .common import file_hash, git_output, load_json, local_path, write_json
 from .datasets import read_rows
-from .placebo import ARM_GROUPS, CONTROL_MISMATCH_MAX, VERSION, run_state, usable_states
+from .placebo import ARM_GROUPS, CONTROL_MISMATCH_MAX, SAMPLED_GROUPS, VERSION, run_state, usable_states
 from .replay import PROMPT_VARIANT_OF, AuditedRetriever
 from .run_baseline import asset_identity, validate_design
 from .selective import sha
@@ -37,8 +37,8 @@ def load_protocol(path):
         raise ValueError("Target turns must be a subset of 1..3")
     # AS2 experiment 3: sampled arms carry their own decoding settings; controls and every other arm stay greedy.
     s = p.get("sampling")
-    if (s is not None) != (p["arm_group"] == "as2s"):
-        raise ValueError("A sampling block is required for, and only allowed with, arm group as2s")
+    if (s is not None) != (p["arm_group"] in SAMPLED_GROUPS):
+        raise ValueError("A sampling block is required for, and only allowed with, arm groups " + " / ".join(SAMPLED_GROUPS))
     if s is not None and (not 0 < s["temperature"] <= 2 or not 0 < s["top_p"] <= 1 or not isinstance(s["k"], int) or s["k"] < 2):
         raise ValueError("Invalid sampling settings")
     return p
@@ -147,7 +147,7 @@ def prepare_selected(args, protocol, rows):
             "sources_path": str(args.sources.resolve()), "sources_sha256": file_hash(args.sources),
             "question_ids": questions, "smoke_question_ids": smoke_ids, "states": states, "unreachable_by_turn": {},
             "datasets": datasets, "short_datasets": {}, "selected_from": receipt,
-            "selection": "AS1: all degraded H1 states plus sha256(seed:sample_id|turn)-ordered samples of stable and clean-wrong states",
+            "selection": "all degraded H1 states plus sha256(seed:sample_id|turn)-ordered samples of stable and clean-wrong states",
             "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat()}
     write_json(args.output / "plan.json", plan)
     print("Frozen {} questions / {} states from {} ({}).".format(len(questions), len(states), args.select_from, receipt["selected"]))
