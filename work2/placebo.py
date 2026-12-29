@@ -323,6 +323,12 @@ def arm_spec(arm, prefix, source, turn, encode, deletion):
     if arm in SAMPLED_ARMS:  # AS2 experiment 3: the same branch as its greedy arm; only decoding differs (run_branch)
         spec = arm_spec(SAMPLED_BASE.get(arm, arm[2:]), prefix, source, turn, encode, deletion)
         return spec[:4] + (dict(spec[4], sampled_from=SAMPLED_BASE.get(arm, arm[2:])),)
+    # 独立补充实验。旧臂和默认组不动，只有显式请求的四个新臂使用第二个非原排列。
+    if arm in ("perm2_review", "perm2_reflect", "perm2_fill_protocol", "perm2_rfill_protocol"):
+        _, variant, text, extra, meta = arm_spec(arm.replace("perm2_", "perm1_"),
+                                                 prefix, source, turn, encode, deletion)
+        docs, _, _, _, order = arm_spec("perm_2", prefix, source, turn, encode, deletion)
+        return docs, variant, text, extra, dict(meta, base_observation="perm_2", order=order["order"])
     visible = copy.deepcopy(prefix["visible_documents"])
     perms = permutations_for(source["sample_id"], turn, len(visible))
     permuted = lambda k: [copy.deepcopy(visible[i]) for i in perms[k]]
