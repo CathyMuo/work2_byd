@@ -648,7 +648,9 @@ def contrasts(rows, mode, view, group, weighted=False, resamples=2000):
     return report
 
 
-def merge(out, stage):
+def merge(out, stage, *, destination=None):
+    """队列可先写入独立暂存目录，验收后再发布到同一计划下。"""
+    destination = out if destination is None else destination
     index = load_json(out / "run_plan.json")
     mode = index["mode"]
     summary = dict(plan=sha(index), stage=stage, agents={})
@@ -670,15 +672,16 @@ def merge(out, stage):
             report["estimates"] = {g: contrasts([r for k, r in rows.items() if k[0] == label],
                                                  mode, "raw", g, resamples=0)
                                    for g in (("S",) if mode == "A" else ("D", "S"))}
-        with (out / "outcomes.jsonl").open("x", encoding="utf-8") as stream:
+        with (destination / "outcomes.jsonl").open("x", encoding="utf-8") as stream:
             for k in sorted(rows):
                 stream.write(json.dumps(rows[k], ensure_ascii=False, allow_nan=False)+"\n")
-        summary["outcomes_sha256"] = file_hash(out / "outcomes.jsonl")
+        summary["outcomes_sha256"] = file_hash(destination / "outcomes.jsonl")
     summary["status"] = "completed"
-    path = out / (stage+".json")
+    path = destination / (stage+".json")
     require(not path.exists(), "已验收，禁止覆盖")
     write_json(path, summary)
     print(stage, len(rows), file_hash(path))
+    return summary
 
 
 def main():

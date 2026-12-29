@@ -1,5 +1,7 @@
 # HumanEval 失败后修复与同题重抽的离线复算
 
+本项为 C1。厂内按[连续执行指南](SUPPLEMENT_FACTORY_GUIDE.md)运行，另见 [C2 同候选对照](KIM_REPAIR.md)。
+
 来源是 Olausson 等的 [ICLR 2024 论文](https://proceedings.iclr.cc/paper_files/paper/2024/file/9ddc141bdbf9d1db510cefff56c586ad-Paper-Conference.pdf) 和作者提交 `fcda7a193a732d89fc1f610074c719682228fbc4` 的 [普通整理版](https://github.com/theoxo/self-repair/blob/fcda7a193a732d89fc1f610074c719682228fbc4/paper/data/humaneval/humaneval-data.tar.bz2)。按数据使用条件自备实际归档，28,384,964 字节，SHA-256 为 `3c06d3c11166d3f5e08341721004de6bb3201bfb0c8e53b2154c49609f669e68`。Git LFS 指针和调试版均不能替代。仓库不附带数据。
 
 在仓库根目录运行，参数为本地文件路径。仅用 Python 标准库，无下载。先校验压缩字节，再在内存中流式解析 UTF-8 JSONL。遇未知或缺失成员、重复题键、分母不符、缺修复或无效测试结果即退出，不发布部分组。绝不执行候选程序或作者代码。

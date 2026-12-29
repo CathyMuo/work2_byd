@@ -1,0 +1,8 @@
+{
+  "tasks": [
+    {"id": "C1", "kind": "humaneval", "input": "data/humaneval-data.tar.bz2"},
+    {"id": "C2", "kind": "kim", "input": "data/replication_package.tar.gz"},
+    {"id": "A", "kind": "paired", "root": "outputs/u1", "configs": "configs", "reuse": []},
+    {"id": "B", "kind": "paired", "root": "outputs/u1", "configs": "configs", "reuse": []}
+  ]
+}

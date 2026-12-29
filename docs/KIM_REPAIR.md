@@ -1,5 +1,7 @@
 # Kim 2026 同一候选两次修改的离线复算
 
+本项为 C2。厂内按[连续执行指南](SUPPLEMENT_FACTORY_GUIDE.md)运行，另见 [C1 同题重抽](HUMANEVAL_REPAIR.md)。
+
 取 [Kim 2026 表 7](https://www.mdpi.com/2673-2688/7/10/392) 的[作者归档 v1](https://doi.org/10.6084/m9.figshare.33386944.v1)。实际压缩包为 13,298,384 字节，SHA-256 为 `65bcbbf3c34d4700f05e31d9509bbc0b22825a6c037178184582adfb3f40214a`。使用者按原发布条件自行取得归档。
 
 ```bash

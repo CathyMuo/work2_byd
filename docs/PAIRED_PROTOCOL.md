@@ -1,5 +1,7 @@
 # 两个独立的配对重放实验
 
+厂内 Claude Code 从[连续执行指南](SUPPLEMENT_FACTORY_GUIDE.md)启动。下列命令用于独立核验和单步诊断，单步目录须与队列产物分开。
+
 入口为 `python3 -m work2.supplement`，计划版本为 `paired_protocol_v1`。沿用 PCR 的原键、提示、渲染器、评分、贪心续写和分片算法。旧的 AS2、AS3 分组、命令、配置与默认臂保持原样。不要将新输出写入已有运行目录。
 
 ## 先做离线核查
