@@ -167,6 +167,17 @@ class QueueTests(unittest.TestCase):
         self.assertNotIn(("A", "full"), self.calls)
         self.assertEqual(result["B"]["merge_full"], "success")
 
+    def test_bad_task_kind_does_not_stop_later_entries(self):
+        self.tasks[0].pop("kind")
+        self.tasks.insert(4, {"id": "MissingKind"})
+        q.check_table({"tasks": self.tasks})
+        result = self.run_once(1)
+        self.assertEqual(result["C1"]["audit"], "failed")
+        self.assertEqual(result["C2"]["audit"], "success")
+        self.assertEqual(result["B"]["merge_full"], "success")
+        self.assertEqual(result["MissingKind"]["audit"], "failed")
+        self.assertEqual(result["Next"]["audit"], "success")
+
     def test_worker_nonzero_does_not_open_gate(self):
         self.fault = ("A", "smoke")
         result = self.run_once(1)

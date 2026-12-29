@@ -42,7 +42,7 @@ def require(condition, reason):
 def check_table(config):
     require(config.keys() == {"tasks"} and isinstance(config["tasks"], list), "任务表格式错误")
     tasks = config["tasks"]
-    require([(t["id"], t["kind"]) for t in tasks[:4]] == ORDER, "须依次列出 C1、C2、A、B")
+    require([t["id"] for t in tasks[:4]] == [name for name, _ in ORDER], "须依次列出 C1、C2、A、B")
     seen = set()
     for t in tasks:
         name = t["id"]
@@ -53,6 +53,7 @@ def check_table(config):
 
 def check_task(task, output, dry=False):
     name, kind = task["id"], task["kind"]
+    require(dict(ORDER).get(name, kind) == kind, f"{name} 的任务类型无效")
     if kind == "paired":
         require(name in ("A", "B") and task.keys() == {"id", "kind", "configs", "root", "reuse"},
                 "未知重放任务或字段")
@@ -376,7 +377,7 @@ def cpu(task, dest, logs):
 
 
 def steps(task, dest, logs, lock, window, commit, report):
-    if task["kind"] != "paired":
+    if task["id"] not in ("A", "B"):
         yield "audit", lambda: cpu(task, dest, logs)
         return
     out = dest / "paired"

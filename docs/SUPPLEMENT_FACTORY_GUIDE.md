@@ -14,7 +14,7 @@
 
 ## 1. 取用版本和冻结输入
 
-由有权限的人员在厂内备好公开分支的只读工作副本、作者包及本地资产。收到发布方独立核验的 **40 位提交号** 后，将它赋给 `RELEASE`，用预装环境的 Python 作为 `PY`。先核分支、提交、上游锁定版本及本地差异。仓库内禁止记录真实路径、权重、凭证、问题和日志。以下命令从仓库根目录运行。
+由有权限的人员在厂内备好公开分支的工作副本、作者包及本地资产。若需新的工作副本，在批准访问公开仓的环境中执行 `git clone --single-branch --branch feat/credit-testbed https://github.com/CathyMuo/work2_byd.git work2_byd_supplement`，然后进入该目录。将发布方独立核验的 **40 位提交号** 设为环境变量 `RELEASE`，用预装环境的 Python 作为 `PY`。先核分支、提交、上游锁定版本及本地差异。仓库内禁止记录真实路径、权重、凭证、问题和日志。以下命令从仓库根目录运行。
 
 ```bash
 umask 077
@@ -23,7 +23,7 @@ git branch --show-current
 git rev-parse HEAD
 git status --short
 git submodule status
-read -r -p '已核验的发布提交号 ' RELEASE
+: "${RELEASE:?需要已核验的 40 位发布提交号}"
 test "$(git branch --show-current)" = feat/credit-testbed
 test "$(git rev-parse HEAD)" = "$RELEASE"
 "$PY" -B -m work2.supplement_queue --help
