@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import traceback
+from typing import NamedTuple
 from uuid import uuid4
 
 from . import humaneval_repair, kim_repair
@@ -27,6 +28,21 @@ REFERENCE_SECONDS = {
     "v03_14b_it_grpo": 2015, "v03_32b_grpo": 6224, "zs_llama32_3b": 125,
     "zs_qwen25_7b": 1013, "stepsearch_7b": 1189, "research_7b": 3338, "research_32b": 12100,
 }
+
+
+REGISTRATION = "W2-AS3-AB-20261230-01"
+# 该登记的 run_plan.json 对象摘要和文件字节摘要，两者不可互换。
+REGISTERED_PLANS = {
+    "A": ("c1e60a669fc86cfa3d17282432fe507d90c4332c1c55612aa21bf87308acb2fb",
+          "0ac7118ad086ace4eae0e0050a427d608a4fd65f19cf250fd043764b26b20fbc"),
+    "B": ("870cbbe0755391971fd7b691c30656bbabfc7f019960eb4834289463056bdc7d",
+          "0c64b5081e238489827ea4ba91a812bdf7e9a929e6d0095994815beaf69248f2"),
+}
+
+
+class ExclusiveApproval(NamedTuple):
+    scheduler_commit: str
+    tasks: tuple
 
 
 class Blocked(Exception):
@@ -116,6 +132,28 @@ def check_seal(path, base, files):
         require(load_json(path) == hashes(base, files), f"验收摘要失效 {path}")
         return True
     return False
+
+
+def exclusive_approval(path, scheduler_commit):
+    data = load_json(path)
+    require(isinstance(data, dict)
+            and data.keys() == {"mode", "registration", "tasks", "exclusive_confirmed"}
+            and data["mode"] == "exclusive" and data["registration"] == REGISTRATION
+            and data["exclusive_confirmed"] is True
+            and data["tasks"] in (["A"], ["B"], ["A", "B"]),
+            "独占确认、登记号或获准任务不符，独占文件不能混入共享窗口字段")
+    return ExclusiveApproval(scheduler_commit, tuple(data["tasks"]))
+
+
+def verify_registered(task, dest):
+    """独占恢复只接已登记且已经冻结的任务，禁止临时补造任务封条或重新 prepare。"""
+    from . import supplement as s
+    path = dest / "paired/run_plan.json"
+    expected = REGISTERED_PLANS[task["id"]]
+    require(load_json(dest / "task.json") == task and task["reuse"] == []
+            and load_json(path.parent / "index.sha256.json") == {"run_plan": expected[1]}
+            and (s.sha(load_json(path)), file_hash(path)) == expected,
+            "原封存任务、复用策略或预登记计划不符")
 
 
 def window_end(path, task):
@@ -277,16 +315,21 @@ def workers(name, out, stage, logs, lock, window, report):
     costs = remaining_cost(out, labels, stage)
     if not costs:
         return "cached"
-    end = window_end(window, name) - 60
+    if isinstance(window, ExclusiveApproval):
+        if name not in window.tasks:
+            raise Blocked(f"{name} 未获本次四卡独占授权")
+        end = None
+    else:
+        end = window_end(window, name) - 60
     elapsed = estimated = 0
     for label, expected in costs.items():
         ratio = max(1, elapsed / estimated) if estimated else 1
         forecast = (sum(costs.values()) - estimated) * ratio
         report(stage, "running", label=label, remaining_seconds=round(forecast))
-        if time.time() + forecast >= end:
+        if end is not None and time.time() + forecast >= end:
             raise Blocked(f"{label} 预计超出获准窗口，需另约时段")
         plan = s.load_plan(out, label, stage)
-        if time.time() + forecast >= end:
+        if end is not None and time.time() + forecast >= end:
             raise Blocked("读取计划后剩余窗口不足")
         folder = out / label / stage
         jobs = []
@@ -443,6 +486,8 @@ def run_task(task, dest, logs, lock, window, commit, report):
         try:
             if not results:
                 check_task(task, dest.parent)
+                if isinstance(window, ExclusiveApproval) and task["id"] in REGISTERED_PLANS:
+                    verify_registered(task, dest)
                 dest.mkdir(exist_ok=True)
                 seal(dest / "task.json", task)
             results[step] = execute()
@@ -459,7 +504,7 @@ def run_task(task, dest, logs, lock, window, commit, report):
     return results
 
 
-def run_queue(args, tasks):
+def run_queue(args, tasks, *, exclusive=None):
     base = args.out.resolve()
     if args.resume:
         require((base / "queue.json").is_file(), "恢复必须指定原队列目录")
@@ -473,7 +518,13 @@ def run_queue(args, tasks):
         write_json(attempt / "tasks.json", {"tasks": tasks})
         summary = {}
         window = None
-        if args.execute_gpu:
+        if args.execute_gpu and exclusive is not None:
+            window = exclusive
+            write_json(attempt / "exclusive.json", dict(mode="exclusive", registration=REGISTRATION,
+                                                       tasks=list(window.tasks), exclusive_confirmed=True))
+            write_json(attempt / "scheduler.json", dict(scheduler_commit=window.scheduler_commit,
+                                                       execution_commit=args.commit))
+        elif args.execute_gpu:
             window = attempt / "window.json"
             try:
                 write_json(window, load_json(args.window))
@@ -502,17 +553,22 @@ def run_queue(args, tasks):
                        for value in steps_done.values()))
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None, *, scheduler_commit=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--commit", required=True, help="独立核验的完整发布提交号")
     parser.add_argument("--dry-run", action="store_true", help="仅检查任务表、作者包摘要与输入文件是否在位")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--execute-gpu", action="store_true")
-    parser.add_argument("--window", type=Path, help="本地已批准四卡时段与预登记号")
-    args = parser.parse_args()
-    if args.execute_gpu != bool(args.window):
+    resource = parser.add_mutually_exclusive_group()
+    resource.add_argument("--window", type=Path, help="本地已批准四卡时段与预登记号")
+    resource.add_argument("--exclusive", type=Path, help="限双发布树入口，已确认的四卡独占授权文件")
+    args = parser.parse_args(argv)
+    if args.exclusive or scheduler_commit:
+        if not (args.exclusive and scheduler_commit and args.resume and (args.execute_gpu or args.dry_run)):
+            parser.error("独占恢复须用 scripts/resume_supplement.py、--resume、--exclusive 和 --execute-gpu 或 --dry-run")
+    elif args.execute_gpu != bool(args.window):
         print("缺 --execute-gpu 或 --window，仅执行可用的 CPU 项", file=sys.stderr)
         args.execute_gpu = False
     os.umask(0o077)
@@ -524,17 +580,24 @@ def main():
         require(not git_output("status", "--porcelain", "--", "work2", "configs",
                                "scripts/report_retrieval_deployment.py"), "运行代码或配置目录有未提交更改")
         tasks = check_table(load_json(args.config))
+        exclusive = exclusive_approval(args.exclusive, scheduler_commit) if args.exclusive else None
+        if exclusive:
+            base = args.out.resolve()
+            require(load_json(base / "queue.json") == {"commit": args.commit, "root": str(base)},
+                    "独占须恢复原提交和原绝对 OUT")
         if args.dry_run:
             status = 0
             for task in tasks:
                 try:
                     check_task(task, args.out.resolve(), dry=True)
+                    if exclusive and task["id"] in REGISTERED_PLANS:
+                        verify_registered(task, args.out.resolve() / task["id"])
                     print(task["id"], "静态预检通过")
                 except Exception as error:
                     print(task["id"], "静态预检失败", error)
                     status = 1
             return status
-        return run_queue(args, tasks)
+        return run_queue(args, tasks, exclusive=exclusive)
     except KeyboardInterrupt:
         return 130
     except (ValueError, TypeError, KeyError, OSError, AttributeError, subprocess.SubprocessError) as error:

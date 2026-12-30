@@ -1,0 +1,6 @@
+{
+  "mode": "exclusive",
+  "registration": "W2-AS3-AB-20261230-01",
+  "tasks": ["A", "B"],
+  "exclusive_confirmed": false
+}

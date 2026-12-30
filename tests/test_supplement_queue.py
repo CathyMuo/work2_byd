@@ -1,6 +1,6 @@
 """故障注入只使用合成轨迹与本地假后端，真实进程测试仅调用参数解析器。"""
 import argparse
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
@@ -18,6 +18,8 @@ COMMIT = "a" * 40
 
 
 class QueueTests(unittest.TestCase):
+    commit = COMMIT
+
     @classmethod
     def setUpClass(cls):
         # 同一批合成源在两臂下重放。保留 B 原来每智能体抽 100 条稳定状态的规则。
@@ -49,7 +51,7 @@ class QueueTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name)
-        self.args = argparse.Namespace(out=self.base / "queue", resume=False, commit=COMMIT,
+        self.args = argparse.Namespace(out=self.base / "queue", resume=False, commit=self.commit,
                                        execute_gpu=True, window=self.base / "window.json")
         now = datetime.now(timezone.utc)
         q.write_json(self.args.window, dict(registration="fixture", tasks=["A", "B"],
@@ -69,8 +71,9 @@ class QueueTests(unittest.TestCase):
         self.use_patch(s, "SMOKE", (LABEL,))
         self.use_patch(s, "LABELS", {LABEL: dict(stable=10, degraded=1)})
         self.use_patch(s, "HASHES", self.fingerprints)
-        self.use_patch(s, "git_output", return_value=COMMIT)
-        self.use_patch(s, "code_hash", return_value="fixture")
+        if self.commit == COMMIT:
+            self.use_patch(s, "git_output", return_value=COMMIT)
+            self.use_patch(s, "code_hash", return_value="fixture")
         self.use_patch(q, "verify_inputs")
         original = q.check_task
         self.use_patch(q, "check_task", side_effect=lambda t, out, dry=False:
@@ -96,8 +99,8 @@ class QueueTests(unittest.TestCase):
                         mode=mode, gpus=["0", "1", "2", "3"], memory=0.75)
             q.write_json(folder / "plan.json", plan)
             diagnostics = s.observations.report(s.observations.frozen_row(r) for r in self.states[mode])
-            q.write_json(out / "run_plan.json", dict(version=s.VERSION, mode=mode, commit=COMMIT,
-                         code="fixture", reuse=[], observations=diagnostics,
+            q.write_json(out / "run_plan.json", dict(version=s.VERSION, mode=mode, commit=self.commit,
+                         code=s.code_hash(), reuse=[], observations=diagnostics,
                          plans={LABEL: q.file_hash(folder / "plan.json")}))
             return
         stage = cmd[cmd.index("--stage")+1]
@@ -134,14 +137,131 @@ class QueueTests(unittest.TestCase):
             s.execute(plan, i, assigned, folder, done, self.sources, OrderGenerator(),
                       s.AuditedRetriever(DocRetriever(), 3))
 
-    def run_once(self, expected):
+    def run_once(self, expected, **options):
         self.calls.clear()
         with redirect_stdout(StringIO()) as logs:
-            self.assertEqual(q.run_queue(self.args, self.tasks), expected)
+            self.assertEqual(q.run_queue(self.args, self.tasks, **options), expected)
         self.args.resume = True
         attempt = Path(logs.getvalue().splitlines()[0].split(maxsplit=1)[1])
+        self.attempt = attempt
         self.events = [q.json.loads(line) for line in (attempt / "events.jsonl").read_text().splitlines()]
         return q.load_json(attempt / "summary.json")
+
+    def freeze_for_exclusive(self):
+        self.args.execute_gpu = False
+        self.run_once(1)
+        self.args.execute_gpu = True
+        paths = {mode: self.args.out / mode / "paired/run_plan.json" for mode in ("A", "B")}
+        self.use_patch(q, "REGISTERED_PLANS", {
+            mode: (s.sha(q.load_json(p)), q.file_hash(p)) for mode, p in paths.items()})
+        self.approval = self.base / "exclusive.json"
+        q.write_json(self.approval, dict(mode="exclusive", registration=q.REGISTRATION,
+                                         tasks=["A", "B"], exclusive_confirmed=True))
+        return q.exclusive_approval(self.approval, COMMIT)
+
+    def test_exclusive_registration_matches_published_protocol(self):
+        registration = (q.ROOT / "research/AS3_SUPPLEMENT_AB_PREREG_20261230.md").read_text()
+        self.assertIn(q.REGISTRATION, registration)
+        for mode, (obj, file) in q.REGISTERED_PLANS.items():
+            line, = [line for line in registration.splitlines() if line.startswith("| "+mode+" ")]
+            self.assertIn(f"`{obj}` | `{file}`", line)
+
+    def test_exclusive_no_clock_and_cached(self):
+        approval = self.freeze_for_exclusive()
+        self.use_patch(q, "REFERENCE_SECONDS", {LABEL: 10**12})
+        with patch.object(q, "window_end", side_effect=AssertionError("独占不应读时钟窗口")):
+            result = self.run_once(0, exclusive=approval)
+        self.assertEqual(self.calls, [("A", "smoke"), ("A", "full"), ("B", "smoke"), ("B", "full")])
+        self.assertEqual(result["A"]["prepare"], "cached")
+        self.assertTrue(any(e.get("remaining_seconds", 0) > 10**9 for e in self.events))
+        for call in q.launch.call_args_list[-4:]:
+            self.assertIsNone(call.args[3])
+        self.assertEqual(q.load_json(self.attempt / "exclusive.json"), q.load_json(self.approval))
+        self.assertEqual(q.load_json(self.attempt / "scheduler.json")["scheduler_commit"], COMMIT)
+        self.assertFalse((self.attempt / "window.json").exists())
+        self.run_once(0, exclusive=approval)
+        self.assertFalse(self.calls)
+
+    def test_exclusive_subset_and_worker_error(self):
+        approval = self.freeze_for_exclusive()
+        q.write_json(self.approval, dict(q.load_json(self.approval), tasks=["B"]))
+        result = self.run_once(1, exclusive=q.exclusive_approval(self.approval, COMMIT))
+        self.assertEqual(result["A"]["smoke"], "blocked")
+        self.assertEqual(self.calls, [("B", "smoke"), ("B", "full")])
+        self.fault = ("A", "smoke")
+        result = self.run_once(1, exclusive=approval)
+        self.assertEqual(result["A"]["smoke"], "failed")
+        self.assertEqual(result["A"]["full"], "skipped")
+        self.assertEqual(result["B"]["merge_full"], "cached")
+
+    def test_exclusive_prefix_interrupt_and_manifest_mismatch(self):
+        approval = self.freeze_for_exclusive()
+        self.fault = ("A", "full", "partial")
+        with self.assertRaises(KeyboardInterrupt), redirect_stdout(StringIO()):
+            q.run_queue(self.args, self.tasks, exclusive=approval)
+        self.assertNotIn(("B", "smoke"), self.calls)
+        self.fault = None
+        folder = self.args.out / "A/paired" / LABEL / "full/workers/worker_0"
+        path = folder / "states.jsonl"
+        receipt = (folder / "run_manifest.json").read_bytes()
+        with path.open("ab") as stream:
+            stream.write(path.read_bytes())  # 模拟行已同步而清单尚未替换
+        before = path.read_bytes()
+        result = self.run_once(1, exclusive=approval)
+        self.assertEqual(result["A"]["full"], "failed")
+        self.assertEqual(result["B"]["merge_full"], "success")
+        self.assertEqual(self.calls, [("B", "smoke"), ("B", "full")])
+        self.assertEqual((folder / "run_manifest.json").read_bytes(), receipt)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_exclusive_plan_and_missing_task_seal(self):
+        approval = self.freeze_for_exclusive()
+        path = self.args.out / "A/paired/run_plan.json"
+        path.write_bytes(path.read_bytes()+b" ")
+        b = self.args.out / "B/task.json"
+        b.unlink()
+        result = self.run_once(1, exclusive=approval)
+        self.assertEqual(result["A"]["prepare"], "failed")
+        self.assertEqual(result["B"]["prepare"], "failed")
+        self.assertFalse(b.exists())
+        self.assertFalse(self.calls)
+
+    def test_exclusive_requires_explicit_authorization(self):
+        template = q.load_json(q.ROOT / "configs/supplement_exclusive.example.json")
+        approved = dict(template, exclusive_confirmed=True)
+        for invalid in (template, dict(approved, exclusive_confirmed=1), dict(approved, tasks=[]),
+                        dict(approved, tasks=["B", "A"]), dict(approved, tasks=["A", "A"]),
+                        dict(approved, tasks=["C"]), dict(approved, registration="other"),
+                        dict(approved, mode="shared"), dict(approved, end=""), q.load_json(self.args.window)):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                path = self.base / "bad.json"
+                q.write_json(path, invalid)
+                q.exclusive_approval(path, COMMIT)
+        q.write_json(path, approved)
+        with self.assertRaises(ValueError):
+            q.window_end(path, "A")
+        args = ["--config", str(path), "--out", str(self.args.out), "--commit", COMMIT,
+                "--exclusive", str(path), "--resume"]
+        for extra, scheduler in (([], COMMIT), (["--execute-gpu"], None),
+                                 (["--window", str(self.args.window)], COMMIT)):
+            with self.assertRaises(SystemExit) as error, redirect_stderr(StringIO()):
+                q.main(args+extra, scheduler_commit=scheduler)
+            self.assertEqual(error.exception.code, 2)
+        self.assertFalse(self.args.out.exists())
+        q.launch.assert_not_called()
+
+    def test_shared_budget_rejects_forecast_and_enforces_deadline(self):
+        with patch.dict(q.REFERENCE_SECONDS, {LABEL: 10**12}):
+            result = self.run_once(1)
+        self.assertEqual(result["A"]["smoke"], "blocked")
+        self.assertEqual(self.calls, [("A", "prepare"), ("B", "prepare")])
+        with (self.base / "lock").open("w") as lock, patch.object(q.subprocess, "Popen") as popen, \
+                patch.object(q, "stop_group") as stop, patch.object(q.time, "time", side_effect=[1, 3]):
+            child = popen.return_value
+            child.poll.return_value = child.returncode = None
+            with self.assertRaises(q.Blocked):
+                self.launch_real([("timed", ["dummy"], "")], self.base, lock.fileno(), deadline=2)
+            self.assertEqual(list(stop.call_args.args[0]), [child])
 
     def test_missing_c1_success_elsewhere_and_cached_restart(self):
         path = self.base / "C1"
