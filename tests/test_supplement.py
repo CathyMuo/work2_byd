@@ -138,6 +138,13 @@ class ProtocolTest(unittest.TestCase):
                  patch.object(s.importlib.metadata, "version", return_value="x"), \
                  patch.object(s.as3_check, "TokenizerOnly", return_value=OrderGenerator()):
                 s.prepare(args)
+                before = {p: s.file_hash(p) for p in out.rglob("*") if p.is_file()}
+                s.prepare(args, diagnose=True)
+                self.assertEqual(before, {p: s.file_hash(p) for p in out.rglob("*") if p.is_file()})
+                wrong = argparse.Namespace(**vars(args))
+                wrong.reuse = ["as2"]
+                with self.assertRaisesRegex(ValueError, "复用策略"):
+                    s.prepare(wrong, diagnose=True)
                 with self.assertRaises(FileNotFoundError):
                     s.load_plan(out, LABEL, "full")
                 for stage in ("smoke", "full"):
@@ -150,6 +157,12 @@ class ProtocolTest(unittest.TestCase):
                     s.merge(out, stage)
                 report = s.load_json(out / "full.json")
                 self.assertEqual(report["estimates"]["raw_S_equal"]["target"], 1)
+                self.assertEqual(report["distinct_estimates"], report["estimates"])
+                changed = s.load_json(out / LABEL / "plan.json")
+                changed["states"][0]["input"]["identity"]["distinct"] = False
+                s.write_json(out / LABEL / "plan.json", changed)
+                with self.assertRaisesRegex(ValueError, "计划重建"):
+                    s.prepare(args, diagnose=True)
                 with (out / LABEL / "plan.json").open("a") as f:
                     f.write(" ")
                 with self.assertRaises(ValueError):

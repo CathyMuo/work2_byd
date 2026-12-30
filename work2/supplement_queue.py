@@ -1,6 +1,5 @@
 """依次验收公开复算、A、B 及追加的独立任务。只接受已登记的操作。"""
 import argparse
-from collections import Counter
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 import fcntl
@@ -187,8 +186,15 @@ def verify_index(out, task, commit):
     require(index["version"] == s.VERSION and index["commit"] == commit and index["code"] == s.code_hash()
             and index["mode"] == task["id"] and index["reuse"] == task["reuse"]
             and index["plans"].keys() == s.LABELS.keys(), "冻结计划身份不符")
+    diagnostics = []
     for label, expected in index["plans"].items():
-        require(file_hash(out / label / "plan.json") == expected, f"{label} 冻结计划摘要不符")
+        path = out / label / "plan.json"
+        require(file_hash(path) == expected, f"{label} 冻结计划摘要不符")
+        plan = load_json(path)
+        require(plan["version"] == s.VERSION and plan["mode"] == task["id"] and plan["label"] == label,
+                f"{label} 冻结计划版本或身份不符")
+        diagnostics.extend(s.observations.frozen_row(r) for r in plan["states"])
+    require(s.observations.report(diagnostics) == index["observations"], "冻结计划观测诊断不符")
 
 
 def verify_inputs(out, task):
@@ -319,9 +325,16 @@ def merge(out, stage, logs):
     with (scratch / "merge.log").open("x") as log, redirect_stdout(log):
         summary = s.merge(out, stage, destination=scratch)
     require(summary == load_json(scratch / files[0]) and summary["status"] == "completed"
+            and summary["version"] == index["version"] == s.VERSION
             and summary["stage"] == stage and summary["plan"] == s.sha(index)
             and summary["agents"].keys() == set(labels), "合并回执不完整")
     mode = index["mode"]
+    frozen = index["observations"]
+    expected = frozen["strata"]["smoke"] if stage == "smoke" else frozen["total"]
+    measured = summary["observations"]["total"]
+    require(all(measured[k] == expected[k] for k in expected if k != "same_input")
+            and measured["same_input"].get("history") == expected["same_input"].get("history"),
+            "合并观测诊断与冻结计划不符")
     for label in labels:
         counts = s.LABELS[label]
         n = counts["stable"] if mode == "A" else counts["degraded"] + 100
@@ -330,28 +343,58 @@ def merge(out, stage, logs):
     if stage == "full":
         outcomes = scratch / "outcomes.jsonl"
         require(summary["outcomes_sha256"] == file_hash(outcomes), "正式明细摘要不符")
-        keys, totals = [], Counter()
+        keys, rows = [], []
         with outcomes.open(encoding="utf-8") as stream:
             for line in stream:
                 row = json.loads(line)
+                rows.append(row)
                 keys.append(tuple(row[k] for k in ("agent", "dataset", "sample_id", "turn")))
-                for view, group in zip(("raw", "sem"), row["group"]):
-                    totals[f"{view}_{group}_equal"] += 1
-                    if mode == "B" and group == "S":
-                        totals[f"{view}_{group}_weighted"] += 1
         require(s.fingerprint(keys) == s.HASHES[mode], "正式明细覆盖不符")
-        estimates = summary["estimates"]
-        require(estimates.keys() == totals.keys() and all(estimates[k]["target"] == n
-                for k, n in totals.items()), "正式估计组别或分母不符")
-        for block in estimates.values():
-            for method in s.METHODS:
-                for subset in ("all", "no_alias"):
-                    names = {"T-F"} if mode == "A" else {"T-F", "T-N", "N-O", "F-N"}
-                    require(block[method][subset].keys() == names, "正式配对估计缺项")
+        require(summary["observations"] == s.observations.report(rows), "观测诊断与明细不符")
+        for r in rows:
+            identity = r["identity"]
+            require(s.observations.compatible(identity["content"], identity["display"])
+                    and s.observations.compatible(identity["display"], identity["tokens"])
+                    and identity["distinct"] is (identity["display"] == identity["tokens"] == "distinct"),
+                    "可区分标记错误")
+        check_estimates(summary["estimates"], rows, mode)
+        check_estimates(summary["distinct_estimates"], [r for r in rows if r["identity"]["distinct"]], mode)
     for file in reversed(files):
         publish(scratch / file, out / file)
     seal(receipt, hashes(out, [out / f for f in files]))
     return "success"
+
+
+def check_estimates(estimates, rows, mode):
+    """两套估计分别重计目标和每个提示的共同有效分母，空组也须保留。"""
+    from . import supplement as s
+    groups = ("S",) if mode == "A" else ("D", "S")
+    require(all(len(r["group"]) == 2 and all(g in groups for g in r["group"]) for r in rows),
+            "正式估计含未知原组")
+    names = {"T-F"} if mode == "A" else {"T-F", "T-N", "N-O", "F-N"}
+    expected = set()
+    for i, view in enumerate(("raw", "sem")):
+        for group in groups:
+            selected = [r for r in rows if r["group"][i] == group]
+            for weight in (("equal", "weighted") if mode == "B" and group == "S" else ("equal",)):
+                name = f"{view}_{group}_{weight}"
+                expected.add(name)
+                block = estimates[name]
+                require(block["target"] == len(selected) and block["invalid"] == sum(not r["valid"] for r in selected),
+                        "正式估计组别或分母不符")
+                if mode == "A":
+                    common = sum(r["valid"] and not any(r["leaks"].values()) for r in selected)
+                    require(block["reflect_minus_review"]["n_states"] == common, "两种长度共同分母不符")
+                for method, (_, filler) in zip(s.METHODS, s.pairs(mode)):
+                    require(block[method]["alias_hits"] == sum(r["leaks"][filler] for r in selected),
+                            "别名命中数不符")
+                    for subset in ("all", "no_alias"):
+                        n = sum(r["valid"] and (subset == "all" or not r["leaks"][filler]) for r in selected)
+                        results = block[method][subset]
+                        require(results.keys() == names and all(v["n_states"] == n and
+                                (v["estimate"] is None) == (n == 0) for v in results.values()),
+                                "正式配对估计缺项或共同分母不符")
+    require(estimates.keys() == expected, "正式估计组别不符")
 
 
 def cpu(task, dest, logs):

@@ -8,7 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from test_pcr import sample
 from test_supplement import LABEL, PROTOCOL, DocRetriever, OrderGenerator, source, state
+from work2.rollout import run_sample
 from work2 import supplement as s
 from work2 import supplement_queue as q
 
@@ -90,11 +92,13 @@ class QueueTests(unittest.TestCase):
                 raise RuntimeError("冻结失败")
             folder = out / LABEL
             folder.mkdir(parents=True)
-            plan = dict(label=LABEL, states=self.states[mode], protocol=PROTOCOL,
+            plan = dict(version=s.VERSION, label=LABEL, states=self.states[mode], protocol=PROTOCOL,
                         mode=mode, gpus=["0", "1", "2", "3"], memory=0.75)
             q.write_json(folder / "plan.json", plan)
+            diagnostics = s.observations.report(s.observations.frozen_row(r) for r in self.states[mode])
             q.write_json(out / "run_plan.json", dict(version=s.VERSION, mode=mode, commit=COMMIT,
-                         code="fixture", reuse=[], plans={LABEL: q.file_hash(folder / "plan.json")}))
+                         code="fixture", reuse=[], observations=diagnostics,
+                         plans={LABEL: q.file_hash(folder / "plan.json")}))
             return
         stage = cmd[cmd.index("--stage")+1]
         self.calls.append((mode, stage))
@@ -166,6 +170,57 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(result["A"]["smoke"], "skipped")
         self.assertNotIn(("A", "full"), self.calls)
         self.assertEqual(result["B"]["merge_full"], "success")
+
+    def test_distinct_and_normalized_through_queue(self):
+        class Repeated(DocRetriever):
+            def __init__(self, normalize):
+                super().__init__()
+                self.normalize = normalize
+
+            def search(self, query, top_k):
+                docs = super().search(query, top_k)
+                for i, doc in enumerate(docs[:3]):
+                    spaces = " " * (i+1 if self.normalize == 1 else 1)
+                    content = "Alpha\nAlpha"+spaces+"fact."
+                    if self.normalize == 2:
+                        content = "Alpha\n" if i == 1 else "Alpha"
+                    doc.update(title="Alpha", contents=content)
+                return docs
+
+        def normalize(self, text):
+            return list(text.replace("Alpha   fact.", "Alpha fact.").replace("Alpha  fact.", "Alpha fact.").encode())
+
+        self.sources = dict(self.sources)
+        self.states = {k: list(rows) for k, rows in self.states.items()}
+        with patch.object(OrderGenerator, "encode", normalize):
+            for n in range(3):
+                sample_id = self.states["A"][n]["sample_id"]
+                src = run_sample(dict(sample(), sample_id=sample_id), OrderGenerator(), Repeated(n),
+                                 PROTOCOL["agent"], PROTOCOL["retrieval"])
+                self.sources[sample_id] = src
+                for mode, rows in self.states.items():
+                    i = next(i for i, r in enumerate(rows) if r["sample_id"] == sample_id)
+                    rows[i] = state(src, mode, repeat=mode == "A")
+            self.fault = ("A", "full", "partial")
+            with self.assertRaises(KeyboardInterrupt), redirect_stdout(StringIO()):
+                q.run_queue(self.args, self.tasks)
+            self.fault = None
+            self.args.resume = True
+            self.run_once(0)
+            for mode, n in (("A", 10), ("B", 100)):
+                folder = self.args.out / mode / "paired"
+                report = q.load_json(folder / "full.json")
+                self.assertEqual(report["version"], "paired_protocol_v2")
+                self.assertEqual(report["estimates"]["raw_S_equal"]["target"], n)
+                self.assertEqual(report["distinct_estimates"]["raw_S_equal"]["target"], n-3)
+                for stage in ("run_plan", "smoke", "full"):
+                    counts = q.load_json(folder / (stage+".json"))["observations"]["total"]
+                    self.assertEqual(counts["content"]["012"], 1)
+                    self.assertEqual(counts["display_tokens"]["012/012"], 2)
+                    self.assertEqual(counts["display_tokens"]["distinct/012"], 1)
+                    self.assertEqual(counts["same_input"]["history"]["12"]["compared"], 3)
+            self.assertEqual(self.run_once(0)["A"]["merge_full"], "cached")
+            self.assertFalse(self.calls)
 
     def test_bad_task_kind_does_not_stop_later_entries(self):
         self.tasks[0].pop("kind")

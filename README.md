@@ -1,3 +1,5 @@
+**补充实验执行入口**　从[厂内 Claude Code 连续执行指南](docs/SUPPLEMENT_FACTORY_GUIDE.md)开始。先做 C1/C2 公开复算和 A/B 的 CPU 冻结，再按[配对协议](docs/PAIRED_PROTOCOL.md)核验显示与输入，取得批准后继续冒烟与正式重放。
+
 **2026-10-27 U1 / U2 / HR2 已完成**：H1 在 7/7 个智能体上确认，H3 未确认（降为次要分析），U2 两个已发表方法都确认 H1，HR2 只有 PPO 有效。见 [结果与决策](research/U1_U2_HR2_RESULTS_AND_DECISION.md)。
 **进度看板**：`bash scripts/run_board.sh` 启动后打开 `http://127.0.0.1:8765/`，可以看研究说明（给导师汇报用）和实时实验进度。见 [看板使用说明](docs/BOARD_GUIDE.md)。
 

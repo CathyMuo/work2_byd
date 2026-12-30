@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import re
 
-from . import as2, as3_check, pcr, placebo
+from . import as2, as3_check, pcr, placebo, supplement_observations as observations
 from .common import ROOT, digest, file_hash, git_output, load_json, local_path, write_json
 from .datasets import read_rows
 from .metrics import answer_scores
@@ -17,7 +17,7 @@ from .replay import (AuditedRetriever, continuation_signature, PROMPT_VARIANT_OF
                      token_hash, validate_prefix, visible_signature)
 from .selective import sha
 
-VERSION = "paired_protocol_v1"
+VERSION = "paired_protocol_v2"
 LABELS = load_json(as3_check.EXPECTED)["agents"]
 SMOKE = ("v03_3b_ppo", "zs_llama32_3b", "stepsearch_7b", "research_7b")
 METHODS = ("review", "reflect")
@@ -152,10 +152,11 @@ def inputs(src, turn, mode, protocol, tok):
     require(agent.get("prompt_variant", "bounded") == style, "源模板不匹配")
     visible = prefix["visible_documents"]
     p1, p2 = placebo.permutations_for(src["sample_id"], turn, len(visible))[:2]
-    specs = {}
+    orders = [list(range(len(visible))), p1, p2]
+    specs, rendered, tokens = {}, {}, {}
     for arm in CONTROLS + ("perm_1", "perm_2") + tuple(a for pair in pairs(mode) for a in pair):
         docs, fmt, text, extra, meta = placebo.arm_spec(arm, prefix, src, turn, tok.encode, None)
-        order = list(range(len(visible))) if arm in CONTROLS else (
+        order = orders[0] if arm in CONTROLS else (
             p2 if arm == "perm_2" or arm.startswith("perm2_") else p1)
         require(extra == 0 and fmt == "canonical" and docs == [visible[i] for i in order]
                 and meta.get("order", []) == ([] if arm in CONTROLS else order), f"{arm} 排列或预算错误")
@@ -167,13 +168,18 @@ def inputs(src, turn, mode, protocol, tok):
             require(meta["base_observation"] == ("perm_1" if mode == "A" else "perm_2"),
                     f"{arm} 错误观测来源")
         obs = placebo.render(docs, fmt, style)
-        ids = prefix["prefix_token_ids"] + tok.encode(obs) + (tok.encode(text) if text else [])
+        rendered[arm] = obs.encode("utf-8")
+        tokens[arm] = prefix["prefix_token_ids"] + tok.encode(obs)
+        ids = tokens[arm] + (tok.encode(text) if text else [])
         specs[arm] = dict(metadata=meta, observation_sha256=digest(obs.encode()),
                           post_observation_input_tokens=len(ids), input_sha256=token_hash(ids),
                           document_ids=[d["document_id"] for d in docs], visible_sha256=visible_signature(docs))
-    require(len({specs[a]["observation_sha256"] for a in ("clean_a", "perm_1", "perm_2")}) == 3,
-            "三个显示观测未分开")
-    base = specs["perm_1" if mode == "A" else "perm_2"]
+    identity = observations.classify(prefix, orders, style, [rendered[a] for a in observations.BASES],
+                                     [tokens[a] for a in observations.BASES], tok.encode)
+    require(rendered["clean_b"] == rendered["clean_a"] == prefix["observation_text"].encode("utf-8")
+            and tokens["clean_b"] == tokens["clean_a"], "原样控制输入不一致")
+    name = "perm_1" if mode == "A" else "perm_2"
+    base = specs[name]
     for prompt, filler in pairs(mode):
         expected = specs[prompt]["metadata"]["instruction_tokens"]
         for arm in (prompt, filler):
@@ -183,19 +189,23 @@ def inputs(src, turn, mode, protocol, tok):
             require(text.endswith(placebo.PROTOCOL_SENTENCE + "\n\n")
                     and len(tok.encode(text)) == meta["instruction_tokens"] == meta["matched_tokens"] == expected
                     and item["observation_sha256"] == base["observation_sha256"]
+                    and rendered[arm] == rendered[name] and tokens[arm] == tokens[name]
                     and item["post_observation_input_tokens"] == base["post_observation_input_tokens"] + expected,
                     f"{arm} 位置、协议句或 token 长度不符")
         fm = specs[filler]["metadata"]
         require(fm["leaks_answer"] == placebo.contains_answer({"contents": fm["instruction"]}, src["gold_answer"]),
                 "别名标记不符")
     return dict(prefix_sha256=prefix["prefix_token_sha256"], source_sha256=sha(src),
-                candidates_sha256=sha(prefix["candidate_documents"]), specs=specs,
+                candidates_sha256=sha(prefix["candidate_documents"]), specs=specs, identity=identity,
                 control=continuation_signature(dict(src, target_turn=turn)))
 
 
 def verify_arm(arm, result, state):
     spec = state["input"]["specs"][arm]
+    original = state["input"]["specs"]["clean_a"]["observation_sha256"]
     require(result and result["arm"] == arm and "sampling" not in result
+            and result["observation_changed"] is (spec["observation_sha256"] != original)
+            and all(result[k] == spec[k] for k in ("input_sha256", "visible_sha256") if k in result)
             and all(result[k] == spec[k] for k in ("metadata", "observation_sha256", "post_observation_input_tokens")),
             f"{arm} 臂、顺序、插入或观测不符")
     require(re.fullmatch("[0-9a-f]{64}", result["continuation_sha256"]) and
@@ -233,14 +243,19 @@ def reference(row, state, arms):
     return selected
 
 
-def make_state(label, src, turn, mode, protocol, tok, h1, group, old, repeat, smoke):
+def make_state(label, src, turn, mode, protocol, tok, h1, group, old, repeat, smoke, overlap=False):
     state = dict(agent=label, sample_id=src["sample_id"], dataset=src["dataset"], target_turn=turn,
                  gold_answer=src["gold_answer"], source_em=src["em"], source_final_answer=src["final_answer"],
                  target_query=src["prefixes"][turn-1]["search_query"],
                  remaining_searches=protocol["agent"]["max_search_turns"]-turn,
-                 input=inputs(src, turn, mode, protocol, tok), group=list(group), repeat=repeat, smoke=smoke)
+                 input=inputs(src, turn, mode, protocol, tok), group=list(group), repeat=repeat, smoke=smoke,
+                 overlap=overlap)
     require(group[0] == "S" or (mode == "B" and group[0] == "D"), "状态不属目标组")
-    main = reference(h1, state, H1_REPEAT if mode == "A" else ("perm_1", "perm_2"))
+    # A 也核历史第三序，仅用于无追加输入诊断，不新增生成、复用或重复抽查。
+    main = reference(h1, state, H1_REPEAT + ("perm_2",) if mode == "A" else ("perm_1", "perm_2"))
+    state["h1_same_input"] = observations.differences(state["input"]["identity"], main)
+    if mode == "A":
+        del main["perm_2"]
     require(main["clean_a"]["em"] == src["em"] == 1 and
             ("S" if main["perm_1"]["em"] else "D") == group[0], "H1 原组改变")
     origins = {a: "h1" for a in main}
@@ -359,7 +374,7 @@ def freeze_agent(args, label, panel, groups, h1_hash):
             elif k in groups["old"] and k in runs[kind]:
                 old[kind] = runs[kind][k]
         states.append(make_state(label, src, turn, mode, protocol, tok, runs["pcr"][k], panel[k],
-                                 old, k in groups["repeat"], k in groups["smoke_"+mode]))
+                                 old, k in groups["repeat"], k in groups["smoke_"+mode], k in groups["old"]))
     gpus = ["1", "2", "3"] if "32b" in label else ["0", "1", "2", "3"]
     return dict(version=VERSION, label=label, mode=mode, protocol=protocol, receipts=receipts,
                 sources_path=str(src_path.resolve()), sources_sha256=file_hash(src_path),
@@ -367,24 +382,42 @@ def freeze_agent(args, label, panel, groups, h1_hash):
                 gpus=gpus, memory=0.85 if "32b" in label else 0.75, states=states)
 
 
-def prepare(args):
-    require(not args.out.exists() and args.root.resolve() not in args.out.resolve().parents,
-            "必须使用历史目录之外的新目录")
+def prepare(args, *, diagnose=False):
+    """首次冻结或只读重建全部计划。诊断不发布文件，也不进入 worker。"""
+    if diagnose:
+        original = load_json(args.out / "run_plan.json")
+        require(original["version"] == VERSION and original["commit"] == git_output("rev-parse", "HEAD")
+                and original["code"] == code_hash() and original["mode"] == args.mode
+                and original["reuse"] == args.reuse, "只读诊断须使用同一版本、模式和复用策略")
+    else:
+        require(not args.out.exists() and args.root.resolve() not in args.out.resolve().parents,
+                "必须使用历史目录之外的新目录")
     require(len(args.reuse) == len(set(args.reuse)), "重复复用来源")
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     hashes, panel = historical_panel(args.root)
     groups = select(panel)
     index = dict(version=VERSION, mode=args.mode, commit=git_output("rev-parse", "HEAD"),
                  code=code_hash(), plans={}, reuse=args.reuse)
+    diagnostics = []
     for label in LABELS:
         plan = freeze_agent(args, label, panel, groups, hashes[label])
         folder = args.out / label
-        folder.mkdir(parents=True)
-        write_json(folder / "plan.json", plan)
+        if diagnose:
+            require(sha(load_json(folder / "plan.json")) == sha(plan), f"{label} 计划重建不符")
+        else:
+            folder.mkdir(parents=True)
+            write_json(folder / "plan.json", plan)
+        diagnostics.extend(observations.frozen_row(s) for s in plan["states"])
         index["plans"][label] = file_hash(folder / "plan.json")
         print(label, "状态", len(plan["states"]), "正式新增", dict(Counter(
             a for s in plan["states"] for a in s["new"])), "复用", dict(Counter(
                 a for s in plan["states"] for a in s["reuse"])))
+    index["observations"] = observations.report(diagnostics)
+    if diagnose:
+        require(index == original, "总计划或观测诊断与重建结果不符")
+        print(json.dumps(index["observations"], ensure_ascii=False, indent=2))
+        print("只读重建通过", sha(index))
+        return
     write_json(args.out / "run_plan.json", index)
     print("冻结完成", sha(index))
 
@@ -401,8 +434,11 @@ def load_plan(out, label, stage):
             and index["plans"][label] == file_hash(path) and index["code"] == code_hash()
             and index["commit"] == git_output("rev-parse", "HEAD"), "计划、程序或提交改变")
     plan = load_json(path)
-    require(plan["mode"] == index["mode"] and plan["label"] == label and stage in ("smoke", "full"),
+    require(plan["version"] == VERSION and plan["mode"] == index["mode"]
+            and plan["label"] == label and stage in ("smoke", "full"),
             "批次或智能体不符")
+    require(observations.counts([observations.frozen_row(s) for s in plan["states"]]) ==
+            index["observations"]["strata"]["agent/"+label], "标签观测诊断与计划不符")
     if stage == "full":
         gate = load_json(out / "smoke.json")
         require(gate["plan"] == sha(index) and gate["status"] == "completed"
@@ -428,7 +464,10 @@ def required(state, stage):
 def verify_record(record, state, plan, worker):
     require(record["version"] == VERSION and record["run_id"] == plan["run_id"]
             and record["worker"] == worker and record["state_sha256"] == sha(state), "断点异构或状态顺序不符")
+    require(record["identity"] == state["input"]["identity"], "断点显示或输入分类有变")
     verify_state(record["row"], state, required(state, plan["stage"]))
+    for arm, result in record["row"]["arms"].items():
+        require("input_sha256" in result and "visible_sha256" in result, f"{arm} 缺实际输入或文档摘要")
     calls = record["calls"]
     require(all(c["matched_reference"] is True for c in calls), "检索漂移")
     require([c["query"] for c in calls] ==
@@ -493,13 +532,14 @@ def execute(plan, worker, states, folder, done, sources, gen, retriever):
         start = len(retriever.calls)
         if arms:
             row = placebo.run_state(src, s["target_turn"], arms, gen, retriever, protocol["agent"],
-                                    protocol["retrieval"], on_mismatch="record")
+                                    protocol["retrieval"], on_mismatch="record",
+                                    expected_inputs=s["input"]["specs"])
         else:
             row = {k: s[k] for k in ("dataset", "sample_id", "target_turn", "gold_answer", "source_em",
                                       "source_final_answer", "target_query")}
             row.update(arms={}, controls_exact=True)
         return dict(version=VERSION, run_id=plan["run_id"], worker=worker, state_sha256=sha(s),
-                    row=row, calls=retriever.calls[start:])
+                    identity=s["input"]["identity"], row=row, calls=retriever.calls[start:])
 
     append_rows(folder, plan, worker, states, done, produce)
 
@@ -577,7 +617,10 @@ def merge_agent(out, plan):
                 require(smoke or ((a in new) != (a in s["reuse"])), "目标臂必须有唯一来源")
                 merged[a] = ref[a] if not smoke and origin != "new" else new[a]
             derived = as2.derive(dict(row, arms=merged))
-            rows[k] = dict(agent=k[0], dataset=k[1], sample_id=k[2], turn=k[3], group=s["group"],
+            audit = observations.frozen_row(s)
+            audit["same_input"].update(effective=observations.differences(audit["identity"], merged),
+                                       replay=observations.differences(audit["identity"], new))
+            rows[k] = dict(audit, sample_id=k[2],
                            raw=derived["raw"], sem=derived["sem"], valid=row["controls_exact"],
                            old=s["reuse"] if not smoke else [],
                            leaks={f: merged[f]["metadata"]["leaks_answer"] for _, f in pairs(plan["mode"])})
@@ -587,7 +630,7 @@ def merge_agent(out, plan):
         if a not in CONTROLS or smoke:
             require(diffs[a] <= 1 if smoke else (n-diffs[a])/n >= as2.REPRO_MIN, f"{a} 复现率不足")
     return rows, dict(count=len(rows), mismatches=mismatched, repeated=dict(repeated), differences=dict(diffs),
-                      queries=len(queries))
+                      queries=len(queries), observations=observations.counts(list(rows.values())))
 
 
 def contrasts(rows, mode, view, group, weighted=False, resamples=2000):
@@ -648,30 +691,39 @@ def contrasts(rows, mode, view, group, weighted=False, resamples=2000):
     return report
 
 
+def estimates(rows, mode):
+    result = {}
+    for view in ("raw", "sem"):
+        for group in ("S",) if mode == "A" else ("D", "S"):
+            for weighted in ([False, True] if mode == "B" and group == "S" else [False]):
+                name = f"{view}_{group}_" + ("weighted" if weighted else "equal")
+                result[name] = contrasts(rows, mode, view, group, weighted)
+    return result
+
+
 def merge(out, stage, *, destination=None):
     """队列可先写入独立暂存目录，验收后再发布到同一计划下。"""
     destination = out if destination is None else destination
     index = load_json(out / "run_plan.json")
     mode = index["mode"]
-    summary = dict(plan=sha(index), stage=stage, agents={})
+    summary = dict(version=VERSION, plan=sha(index), stage=stage, agents={})
     rows = {}
     for label in SMOKE if stage == "smoke" else LABELS:
         plan = load_plan(out, label, stage)
         part, summary["agents"][label] = merge_agent(out, plan)
         rows.update(part)
     require(fingerprint(rows) == HASHES["smoke_"+mode if stage == "smoke" else mode], "最终键集不符")
+    summary["observations"] = observations.report(rows.values())
     if stage == "full":
         summary["reused"] = dict(Counter(a for s in rows.values() for a in s["old"]))
-        summary["estimates"] = {}
-        for view in ("raw", "sem"):
-            for group in ("S",) if mode == "A" else ("D", "S"):
-                for weighted in ([False, True] if mode == "B" and group == "S" else [False]):
-                    name = f"{view}_{group}_" + ("weighted" if weighted else "equal")
-                    summary["estimates"][name] = contrasts(rows.values(), mode, view, group, weighted)
+        summary["estimates"] = estimates(rows.values(), mode)
+        distinct = [r for r in rows.values() if r["identity"]["distinct"]]
+        summary["distinct_estimates"] = estimates(distinct, mode)
         for label, report in summary["agents"].items():
-            report["estimates"] = {g: contrasts([r for k, r in rows.items() if k[0] == label],
-                                                 mode, "raw", g, resamples=0)
-                                   for g in (("S",) if mode == "A" else ("D", "S"))}
+            for field, data in (("estimates", rows.values()), ("distinct_estimates", distinct)):
+                report[field] = {g: contrasts([r for r in data if r["agent"] == label],
+                                              mode, "raw", g, resamples=0)
+                                 for g in (("S",) if mode == "A" else ("D", "S"))}
         with (destination / "outcomes.jsonl").open("x", encoding="utf-8") as stream:
             for k in sorted(rows):
                 stream.write(json.dumps(rows[k], ensure_ascii=False, allow_nan=False)+"\n")
@@ -689,17 +741,19 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("check").add_argument("--scores", type=Path, required=True)
     prep = commands.add_parser("prepare")
-    prep.add_argument("--root", type=Path, required=True)
-    prep.add_argument("--configs", type=Path, default=ROOT / "configs")
-    prep.add_argument("--mode", choices=["A", "B"], required=True)
-    prep.add_argument("--reuse", nargs="+", choices=["as2", "as3", "perm_2"], default=[])
+    diagnose = commands.add_parser("diagnose", help="只读重建计划和观测诊断")
+    for command in (prep, diagnose):
+        command.add_argument("--root", type=Path, required=True)
+        command.add_argument("--configs", type=Path, default=ROOT / "configs")
+        command.add_argument("--mode", choices=["A", "B"], required=True)
+        command.add_argument("--reuse", nargs="+", choices=["as2", "as3", "perm_2"], default=[])
     worker = commands.add_parser("worker")
     worker.add_argument("--label", choices=LABELS, required=True)
     worker.add_argument("--worker", type=int, required=True)
     worker.add_argument("--execute", action="store_true")
     worker.add_argument("--resume", action="store_true")
     join = commands.add_parser("merge")
-    for command in (prep, worker, join):
+    for command in (prep, diagnose, worker, join):
         command.add_argument("--out", type=Path, required=True)
     for command in (worker, join):
         command.add_argument("--stage", choices=["smoke", "full"], required=True)
@@ -707,8 +761,8 @@ def main():
     try:
         if args.action == "check":
             print(json.dumps(check_scores(args.scores), indent=2))
-        elif args.action == "prepare":
-            prepare(args)
+        elif args.action in ("prepare", "diagnose"):
+            prepare(args, diagnose=args.action == "diagnose")
         elif args.action == "worker":
             worker_main(args)
         else:

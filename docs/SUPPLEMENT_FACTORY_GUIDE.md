@@ -2,6 +2,8 @@
 
 从公开实验仓的 `feat/credit-testbed` 发布版根目录运行。按本页顺序做一次预检，随后用一个队列进程执行全表。采用新目录，原实验、历史回执和协议只读。需要 Linux、Git、Python 3.10+ 和支持文件锁、硬链接的本地受限文件系统。C 只需 Python 标准库。
 
+**本版使用 `paired_protocol_v2`。** 先用新 OUT 做 CPU 队列，核对计划和观测诊断，完成预登记与资源审批后在同版 OUT 恢复。两个阶段的命令分别见第 2、5 节。旧 OUT、历史配置、回执和运行记录原样留存。不同位置排列可能显示相同文字，也可能只有分词后才相同。此类状态保留原键、原顺序和原评分，另报实际可区分的共同子集。
+
 | 顺序 | 独立项 | 完成条件 |
 |---|---|---|
 | C1 | Olausson 等，ICLR 2024，HumanEval 主例 | 作者包完整，5 个设置各 164 题，初错全覆盖 |
@@ -19,26 +21,28 @@
 ```bash
 umask 077
 PY=python3
-git branch --show-current
-git rev-parse HEAD
+git show -s --format='%H %P %T' HEAD
 git status --short
 git submodule status
 : "${RELEASE:?需要已核验的 40 位发布提交号}"
-test "$(git branch --show-current)" = feat/credit-testbed
-test "$(git rev-parse HEAD)" = "$RELEASE"
+test "$(git branch --show-current)" = feat/credit-testbed || exit 2
+test "$(git rev-parse HEAD)" = "$RELEASE" || exit 2
 "$PY" -B -m work2.supplement_queue --help
 cp -n configs/supplement_queue.example.json configs/local.supplement.json
 CFG=configs/local.supplement.json
-OUT=outputs/supplement_batch_01
+OUT=outputs/supplement_v2_01
 ```
 
 两个 `test` 均须通过。核对 [任务表模板](../configs/supplement_queue.example.json) 与本地副本，按实际挂载填写。首次运行选完全不存在的 OUT，恢复时指定同一绝对位置。所有数据路径允许写绝对路径，任务表内相对路径从仓库根目录解析。表内不填命令、授权信息或账号。
+
+队列只核 `--commit` 与运行时 HEAD 相等及部分工作区状态。不要用本地 HEAD 反填 RELEASE。普通合并产生的新提交、仅含发布提交的祖先关系、短号或相同文件树都不能代替完整发布号。遇差异先保留原树及未提交内容，用独立干净的发布副本重新核对。确认配置确实被忽略，运行代码和协议均无本地修改。确认上游锁定版本。首次冻结前核定原登记的适用范围，在新生成前由负责人核准本版补充说明，保留原登记及已见信息。
 
 - C1 的 `input` 指向 `humaneval-data.tar.bz2`，C2 指向 `replication_package.tar.gz`。按各自原发布条件在本地备好实际压缩字节。未取得的包保留占位路径，先做其他项。
 - A/B 的 `root` 默认指向原 `outputs/u1`，依次核 `<root>/<label>/sources/sources.jsonl`、`pcr_plan/plan.json`、`pcr/{run_plan.json,run_manifest.json,states.jsonl,workers/worker_<i>/run_manifest.json}`。每份历史运行均须完整合并、零漂移、来源及摘要可核。14 份 H1 的合计摘要、41,467 个状态及分组、抽样和排列摘要见 [冻结实现](../work2/supplement.py) 的 `H1_RECEIPT`、`HASHES` 和 `select`。
 - `configs` 指目录。每个 `local.u1_<label>.json` 须为原配置，核 `agent_checkpoint`、`retriever_model`、`corpus_file`、`index_file`、`retrieval_url`。核原分词器、聊天模板、权重分片、E5、Wiki-18 语料与 FAISS 索引快照、服务路由及上游代码。权重的文件属性与元数据哈希、语料及索引的路径大小和时间只能做初筛，另留内容摘要或不可变版本凭据。NumPy、torch、transformers、vLLM 使用原运行环境，后三者逐 worker 对版本。只允许本地资产和经核准的本地四分片检索服务。
 - 两个 `reuse` 默认均为 `[]`。见到新结果前决定。A 可填 `["as2"]`、`["as3"]` 或 `["as2","as3"]`，对应的 `as2_plan/as2`、`as3_plan/as3` 需与 PCR 同样齐全，逐键核同源、提示复现和控制。B 可填 `["perm_2"]`，仅用认证的 H1 贪心空臂。若旧来源本身不可证，预登记时选不复用。已冻结后发生冲突先停查，不自动切换来源。
-- 预登记固定发布提交、输入和依赖版本、选择与复用策略、全部臂、缺失及评分规则、已见结果、失败恢复条件、卡型与时段。签准可覆盖自动冻结和门槛通过后的两阶段执行。若需先核精确计划，则先执行 CPU 队列，核 `run_plan.json`、各标签新增与复用量及预算，再带授权恢复。授权只包含冒烟时须使用[原协议单步入口](PAIRED_PROTOCOL.md)在独立目录执行冒烟，整队列的 GPU 授权覆盖该项冒烟和正式两个阶段。
+- 核原运行清单、14 个标签各自的完整分片和历史检索签名，逐份核验入选的旧填充。按原始可信内容清单或不可变快照核全量权重、语料和索引。禁止通过改时间、改回执或复写历史清单消除身份差异。旧环境已迁移时，单有路径、大小、修改时间或抽查部分分片不足以证明全量一致。保留差异、版本证据和审批，未能认证的项停止。
+- 预登记固定发布提交、输入和依赖版本、选择与复用策略、全部臂、缺失及评分规则、已见结果、三层分类、原分母与共同子集的解释、失败恢复条件、卡型与时段。授权只包含冒烟时须使用[单步入口](PAIRED_PROTOCOL.md)在独立目录执行冒烟，整队列的 GPU 授权覆盖该项冒烟和正式两个阶段。
 
 ## 2. 预检与一次连续运行
 
@@ -48,9 +52,27 @@ OUT=outputs/supplement_batch_01
 
 静态预检核提交、运行代码差异、任务名和顺序、各包字节及摘要、历史文件和资产路径。它不写 OUT，不加载模型、分词器或检索。退出 1 时逐项看缺口，仍可运行整表。退出 2 先修全局参数、版本或目录。已有六臂计分 CSV 可按第 6 节追加预检，CSV 不能代替 H1。
 
-**首次启动二选一**。在持久终端中运行，保留进程真实退出码，避免用 `set -e` 把静态预检失败变成全局中断。Claude Code 负责等候队列退出并核本次汇总，独立项的接续由程序完成。
+**首次只执行 CPU 队列**。在持久终端中运行，保留进程真实退出码，避免用 `set -e` 把静态预检失败变成全局中断。Claude Code 负责等候队列退出并核本次汇总，独立项的接续由程序完成。C1/C2 分别执行，再按 A、B 顺序尝试 CPU 冻结。未给窗口时，已冻结项通常为 `prepare=success`、`smoke=blocked`、后续 `skipped`，整队列退出 1。若是 `prepare=failed`，查本次具体错误，不能靠补窗口解决。
 
-已有两阶段批准、管理员确认的四卡窗口和原检索服务时，预先在受限目录放好 `configs/local.supplement_window.json`。下例字段都需按真实回执填写，起止时间使用带时区的 ISO 8601，`tasks` 只列本次准跑的 A 或 B。示意值无法授权运行。原始审批记录留在厂内，文件用于声明窗口和预登记号。
+```bash
+test ! -e "$OUT" && test ! -L "$OUT" || exit 2
+rc=0
+"$PY" -B -m work2.supplement_queue --config "$CFG" --out "$OUT" --commit "$RELEASE" || rc=$?
+printf 'CPU 队列退出码 %s\n' "$rc"
+(exit "$rc")
+```
+
+**冻结后的只读核验**。先核每个已完成项的 `paired/index.sha256.json` 与 `paired/run_plan.json` 文件摘要，再用以下命令从原件重建该项全部计划。下例为默认输入和空复用列表。按对应的 `<OUT>/<任务>/task.json` 原值替换 `--root` 和 `--configs`。非空复用列表按原顺序在末尾加 `--reuse` 及各项，如 A 的 `--reuse as2 as3` 或 B 的 `--reuse perm_2`。两项独立核查。缺计划或重建失败的项不进入获准列表。
+
+```bash
+"$PY" -B -m work2.supplement diagnose --help
+"$PY" -B -m work2.supplement diagnose --mode A --root outputs/u1 --configs configs --out "$OUT/A/paired"
+"$PY" -B -m work2.supplement diagnose --mode B --root outputs/u1 --configs configs --out "$OUT/B/paired"
+```
+
+`diagnose` 仅重读源、旧结果、配置、版本与本地分词器，校验每个计划及总索引，在 stdout 打印分层数量和计划对象摘要。对象摘要用于与合并回执的 `plan` 比对，文件字节摘要用于与 `index.sha256.json` 比对。核 `observations.total` 和 `observations.strata`，按标签、三篇或五篇、数据集、轮次、原 EM/H 分组、冒烟、复现抽查和 A/B 交集查数量。核历史同输入异续写及异评分，详见[分类和读数](PAIRED_PROTOCOL.md)。如有异常先核源与历史身份、实际输入、预算、停机、检索、控制和解码版本。未解释的认证冲突或漂移停止该项。不要补抽或删键。
+
+已有两阶段批准、管理员确认的四卡窗口和原检索服务时，在受限目录放好 `configs/local.supplement_window.json`。下例字段都需按真实回执填写，起止时间使用带时区的 ISO 8601，`tasks` 只列本次准跑的 A 或 B。示意值无法授权运行。原始审批记录留在厂内，文件用于声明窗口和预登记号。核完第 3、4 节后用第 5 节恢复。
 
 ```json
 {
@@ -59,19 +81,6 @@ OUT=outputs/supplement_batch_01
   "start": "填四卡预约起点",
   "end": "填四卡预约终点"
 }
-```
-
-```bash
-WINDOW=configs/local.supplement_window.json
-"$PY" -B -m work2.supplement_queue --config "$CFG" --out "$OUT" --commit "$RELEASE" --execute-gpu --window "$WINDOW"
-rc=$?
-printf '队列退出码 %s\n' "$rc"
-```
-
-**尚无 GPU 预约**或只做 CPU 验件时，首次改用下列一条。C1/C2 各自运行，A/B 分别尝试 CPU 冻结，缺窗口只阻断待生成部分。准备好后按第 5 节恢复。
-
-```bash
-"$PY" -B -m work2.supplement_queue --config "$CFG" --out "$OUT" --commit "$RELEASE"
 ```
 
 一个 OUT 只允许一个写进程。输出同时打印任务事件与汇总，受限目录 `<OUT>/attempts/<本次编号>/` 保留 `tasks.json`、已给的窗口副本、逐步刷盘的 `events.jsonl`、正常收尾的 `summary.json` 及任务子目录。子进程 stdout 和 stderr 同存进程独立的 `.log`，每批 `.exit.json` 记录逐进程返回码，异常看该项 `error.log`。以本次打印的目录为准。
@@ -118,6 +127,7 @@ C1 是本次说明的主例，C2 单列同一失败候选的配对证据。这�
 4. `smoke` 每种格式每数据集两状态，共 40×7=280 条。A 取新扩展稳定组，B 取自身队列，按冻结哈希排序。各智能体双控制失配至多一状态，各重复条件差至多一状态。验完全部分片再合并，`smoke.json` 必须绑定同一计划和四标签。冒烟不计入正式结果。
 5. `full` 逐个完成 14 个标签，每标签重读所有 worker 清单、状态、检索记录并验重现率。双原样控制失配上限 2%，相应行排除，重复的非控制条件各至少 99% 一致。最终合并必须逐键齐全、目标来源唯一，核 `outcomes.jsonl` 的摘要和全键集、`full.json` 的全部估计。技术缺件阻断合并，正常超长、停机和格式失败按原规则计错，禁止方向性早停。
 6. 以 raw EM 为主，sem 为敏感性。主分析用 `no_alias`，保留 `all`。A 在全量 S 以填充减提示计额外损害，反思主、复查辅，给固定分母界。按未舍入区间分别判下界大于 0 和上界小于 0.01。B 按 EM-D 1,634、抽样 S 1,400 分组，H-D/S 为 1,396/1,638。每一提示在自身共同分母上算 N−O、F−N、T−F 和 T−N，S 反号并列等权与原权重。只有 T−N 与 T−F 的下界同时为正才支持正增量。按数据集分层、题簇重抽 2,000 次、种子 42。估计乘 100 转为百分点。
+7. 原目标按位置分配，`estimates` 保留原分母和资格规则。额外读取 `distinct_estimates`，仅限原序、π₁、π₂ 三者显示字节和完整无追加输入 token 均两两不同的共同子集。每组重新核有效数、别名、两向不一致数、配对差和区间。原文相同、格式化等价、分词规范化等价要分开核实。同输入对不能用来说明模型实际看到不同内容。
 
 以下按原四卡部署外推，含双控制、复现抽查及冒烟。正式新增数按实际计划，整窗卡时与生成卡时不能相加。
 
@@ -139,11 +149,22 @@ C1 是本次说明的主例，C2 单列同一失败候选的配对证据。这�
 | `blocked`、`skipped` | 当前无可用授权时段、预计超窗，或同项前序未通过。查事件的原因及前序字段。 |
 | 退出 0 / 1 / 2 / 130 | 全表通过 / 至少一项失败、阻断或跳过 / 全局配置、版本、锁或目录错误 / 人工中断。静态预检的 0 只表示预检通过。中断或掉电可能只留事件与断点。 |
 
-修好**已知技术原因**后，在原版本、原 OUT 和原任务表上追加 `--resume`。不做无限自动重试。首次缺包可放到原指定位置。未获预约继续 CPU 时省去最后两个 GPU 选项。全程保留每次尝试目录。
+**恢复前先核封条。** `queue.json` 绑定完整提交和解析后的绝对 OUT。每项在静态文件检查通过后、启动实际步骤前写入 `<任务>/task.json`，即使后续冻结失败也可能已封存。原任务对象的键顺序、路径字符串、复用列表及顺序均须一致。仅当原件可认证且缺件已补回原位置、技术故障已排除或取得所需窗口时，才在同版同目录恢复。首次预检失败且从未封存的项可核准后修正路径。局部配置内容另验历史摘要。改提交、改执行代码、改已封任务、换资产或迁目录均须先重新核准、另开 OUT。不删改旧件，不移植封条。C 在新 OUT 重新从作者包复算并对比新旧摘要，同版恢复时复验包、结果与 `checked.json` 后使用缓存。
+
+每次重连时从同一工作树重新设置 `PY`、`CFG`、`RELEASE` 和原 `OUT`，复核第 1 节分支、HEAD 与任务表。仅补做 CPU 时执行下式。已完成 CPU 后直接用后面的获准命令即可。
+
+```bash
+"$PY" -B -m work2.supplement_queue --config "$CFG" --out "$OUT" --commit "$RELEASE" --resume
+```
+
+核定计划、预登记、管理员批准的共享窗口和负责人两阶段授权后执行下式。确认四卡与原检索服务可用，不抢占共享任务。只批准一项时仅将该项列入窗口。未批准项保留原进度。
 
 ```bash
 WINDOW=configs/local.supplement_window.json
-"$PY" -B -m work2.supplement_queue --config "$CFG" --out "$OUT" --commit "$RELEASE" --resume --execute-gpu --window "$WINDOW"
+rc=0
+"$PY" -B -m work2.supplement_queue --config "$CFG" --out "$OUT" --commit "$RELEASE" --resume --execute-gpu --window "$WINDOW" || rc=$?
+printf '恢复退出码 %s\n' "$rc"
+(exit "$rc")
 ```
 
 - 每个标签分片目录为 `<paired>/<label>/<stage>/workers/worker_<i>/`。只有同版代码、同一输入和资产、计划、策略、进程映射、检索环境，且 `states.jsonl` 是 `run_manifest.json` 已确认的完整连续前缀时才允许续跑。完成的分片复核即返回。全部分片成功后有标签级 `checked.json`，合并再核一次。合并失败但分片合格时只重试合并。
@@ -159,5 +180,7 @@ WINDOW=configs/local.supplement_window.json
 ```
 
 当前解析型任务为 `humaneval`、`kim`、`scores`，重放型 `paired` 只开放给 A/B。新增实验类型须先登记输入、资源、产物和判据，在 [队列源码](../work2/supplement_queue.py) 的 `check_task` 与 `steps` 增加显式处理器及故障测试，经发布后另开版本目录。配置不接受 shell 或任意命令。已有处理器的新任务可在同版表尾追加后恢复。
+
+按每次尝试核实际返回码，不以最后一条打印命令的状态代替队列状态。先列最新完成阶段及当前首错，另列此前已解决的故障。核对 `summary.json`、逐步事件、退出记录和验收文件。仅完成冻结时也回传计划摘要、版本匹配、输入认证范围、复用量和 `observations` 的匿名分类汇总。按原内容、显示字节、完整 token 各列五类互斥数和两份交叉表。另列同输入各对的比较数、异续写数和异 EM/H 数，注明 H1、合并或新执行来源。注明 A/B 交集，分开报告冒烟与正式阶段。完成后附两套估计的有效分母和空抽次。逐状态标记和诊断明细不外发。
 
 回传只含获准的匿名汇总。列发布版本、协议与输入摘要、每项最终状态及失败阶段、缺失计数、复用和新增量、控制与复现统计、有效分母、两向不一致数、率与差值、区间和工时。C 保留全部设置、四格和长度差。A/B 保留各分组、权重、原始与敏感性口径。不得整目录打包，逐题键、原文、轨迹、回答、提示、文档、日志、机器路径、配置、审批编号、账户与模型资产均留厂内。送审件另去除可回溯身份的仓库记录。只核到汇总的部分明确标注核验层级。

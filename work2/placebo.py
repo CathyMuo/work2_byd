@@ -13,7 +13,8 @@ import json
 import random
 
 from .metrics import gold_list, lexical_fact_hits, normalize
-from .replay import PROMPT_VARIANT_OF, continuation_signature, observation, validate_prefix
+from .replay import (PROMPT_VARIANT_OF, continuation_signature, observation, token_hash,
+                     validate_prefix, visible_signature)
 from .rollout import FORMATS, continue_record
 from .selective import PROMPTS
 
@@ -397,7 +398,8 @@ def arm_spec(arm, prefix, source, turn, encode, deletion):
     raise ValueError("Unknown PCR arm: " + arm)
 
 
-def run_branch(source, turn, arm, generator, retriever, agent, retrieval, deletion, sample=None):
+def run_branch(source, turn, arm, generator, retriever, agent, retrieval, deletion, sample=None,
+               *, expected_input=None):
     """sample = (temperature, top_p, seed) samples the continuation (AS2 experiment 3); None keeps greedy decoding."""
     prefix = validate_prefix(source, turn, agent, retrieval, generator)
     spec = arm_spec(arm, prefix, source, turn, generator.encode, deletion)
@@ -423,6 +425,14 @@ def run_branch(source, turn, arm, generator, retriever, agent, retrieval, deleti
                   observed_document_ids=[d["document_id"] for d in documents], observation_text=obs,
                   visible_lexical_fact_ids=lexical_fact_hits(documents, source["gold_supporting_facts"]))
     tokens = list(prefix["prefix_token_ids"]) + generator.encode(obs) + (generator.encode(instruction) if instruction else [])
+    # 仅补充实验启用。在续写前核实实际传入的文档和完整 token，保留旧运行的默认格式。
+    receipt = {}
+    if expected_input is not None:
+        receipt = dict(input_sha256=token_hash(tokens), visible_sha256=visible_signature(documents))
+        actual = dict(receipt, metadata=meta, observation_sha256=hashlib.sha256(obs.encode()).hexdigest(),
+                      post_observation_input_tokens=len(tokens), document_ids=target["observed_document_ids"])
+        if variant != "canonical" or extra != 0 or sample is not None or actual != expected_input:
+            raise ValueError(f"{arm} 实际文档、观测、输入或预算与冻结计划不符")
     run_agent = dict(agent, max_search_turns=agent["max_search_turns"] + extra)
     if sample is not None:
         run_agent.update(temperature=sample[0], top_p=sample[1], seed=sample[2])
@@ -431,7 +441,7 @@ def run_branch(source, turn, arm, generator, retriever, agent, retrieval, deleti
                              prefix["prefix_text"] + obs + instruction, tokens)
     if record["status"] == "infrastructure_error":
         raise RuntimeError("Infrastructure failure in PCR arm {}: {}".format(arm, record.get("error")))
-    out = {"arm": arm, "metadata": meta,
+    out = {"arm": arm, "metadata": meta, **receipt,
             "observation_changed": obs != prefix["observation_text"],
             "observation_sha256": hashlib.sha256(obs.encode()).hexdigest(),
             "post_observation_input_tokens": len(tokens),
@@ -479,7 +489,8 @@ def divergence(source, turn, branch, chars=160):
     return dict(out, kind="tokens_or_status")
 
 
-def run_state(source, turn, arms, generator, retriever, agent, retrieval, on_mismatch="stop", sampling=None):
+def run_state(source, turn, arms, generator, retriever, agent, retrieval, on_mismatch="stop", sampling=None,
+              *, expected_inputs=None):
     """All arms of one (question, turn) state; E0/E0 must reproduce the source exactly.
 
     on_mismatch="stop" raises (pre-registered default); "record" still runs every arm but marks the state
@@ -494,7 +505,9 @@ def run_state(source, turn, arms, generator, retriever, agent, retrieval, on_mis
         if arm in SAMPLED_ARMS:
             results[arm] = run_sampled(source, turn, arm, generator, retriever, agent, retrieval, deletion, sampling)
             continue
-        results[arm] = run_branch(source, turn, arm, generator, retriever, agent, retrieval, deletion)
+        frozen = None if expected_inputs is None else expected_inputs[arm]
+        results[arm] = run_branch(source, turn, arm, generator, retriever, agent, retrieval, deletion,
+                                  expected_input=frozen)
         if arm in CONTROL_ARMS and results[arm]["continuation_sha256"] != expected:
             if on_mismatch == "stop":
                 raise ValueError("E0 control does not reproduce source continuation: {} turn {} {}".format(
