@@ -1,6 +1,6 @@
 # 厂内 Claude Code｜已发表修复研究复核与同历史扩展
 
-四天投稿窗口先读[四天执行指南](PRESUBMISSION_FACTORY_GUIDE.md)。RAG-Gym 使用独立的 `4726fd15e98fa1bccd5d5eefeda0340775262d75` 工作树与原 OUT。下面涉及模型运行的命令须在该工作树中执行。
+四天投稿窗口先读[四天执行指南](PRESUBMISSION_FACTORY_GUIDE.md)。准备新配置时直接查 [`adapter`、`bge`、`chunks` 目录与版本对照表](PRESUBMISSION_FACTORY_GUIDE.md#rag-asset-paths)。RAG-Gym 使用独立的 `4726fd15e98fa1bccd5d5eefeda0340775262d75` 工作树与原 OUT。下面涉及模型运行的命令须在该工作树中执行。
 
 **有现成 Llama 时**，先在当前发布版按[四天指南第 2 节](PRESUBMISSION_FACTORY_GUIDE.md)运行[基座核对工具](../scripts/prepare_llama_base.py)。登记固定 Llama-3.1-8B-Instruct 基座，主策略加载作者 DPO LoRA，子问答独立加载同版未合并基座。BGE 与 BM25 仅检索，不换 Qwen3-8B。只有全新任务才生成新配置副本，原 OUT 使用原配置、原路径与原提交。核实基座不能代替授权、适配器、分词器、语料和索引预检。四天内缺合格索引默认不从头建库。
 
@@ -46,7 +46,7 @@ cat configs/published_repair.json
 | `adapter` | [DPO 固定版本](https://huggingface.co/RAG-Gym/ReSearch-HotpotQA-DPO/tree/240691a96951b10e4474a9920fd235dd2b6c1d2c)。只放 adapter_config.json、adapter_model.safetensors、tokenizer.json、tokenizer_config.json、special_tokens_map.json。权重 604,006,176 字节，程序核固定 SHA-256。排除训练状态和 training_args.bin |
 | `base` | [Llama 3.1 8B Instruct](https://huggingface.co/meta-llama/Llama-3.1-8B-Instruct/tree/0e9e39f249a16976918f6564b8830bc894c89659)，需访问许可。基座与子问答共享这一版本的来源，分别加载。保留 config、generation_config、完整 safetensors 及其分片索引、分词器 JSON 和特殊符号配置。剔除其他格式和插件 |
 | `bge` | [BGE-Base 英文 v1.5](https://huggingface.co/BAAI/bge-base-en-v1.5/tree/a5beb1e3e68b9ab74eb54cfd186867f64f240e1a)，平铺模型配置、safetensors、词表和分词器。直接使用本地 Transformer、CLS 和归一化，不加载自定义模块 |
-| `chunks` | [wiki_hotpotqa 固定版本的 chunk 目录](https://huggingface.co/datasets/RAG-Gym/wiki_hotpotqa/tree/2b6bd8eaa166c815466b5cc9f1a3bbc34f40d288/chunk)。仅 156 个 JSONL，字段含 id、title、content、contents，ID 如 AA_0。文件名清单与内容摘要均核入冻结清单 |
+| `chunks` | [wiki_hotpotqa 固定版本的 chunk 目录](https://huggingface.co/datasets/RAG-Gym/wiki_hotpotqa/tree/2b6bd8eaa166c815466b5cc9f1a3bbc34f40d288/chunk)。仅 156 个 JSONL，字段含 id、title、content、contents，ID 如 AA_0。预检比对固定文件名清单摘要，逐文件内容摘要写入本次 `assets.lock.json` |
 | `lucene`、`dense` | 本地 Lucene BM25 索引目录、含 faiss.index 与 metadatas.jsonl 的 HNSW 内积目录。固定同一分块、行号与 BGE 版本。只接受来源可靠且审过的本地索引。填写对应建库记录的 `index_recipe_sha256`。原作者同版预建索引未核，必须披露本地重建 |
 
 模型目录为专用平铺目录，只放推理所需 JSON、safetensors、txt、jinja。下载分片不得为指针。上游动态下载、输出求值、在线 API 与插件入口都不调用。仅从固定摘要源码中选取状态转移、检索融合、原模板、子问答和评分定义。Python 层另禁网络连接，仍须在厂内网络隔离环境中运行，包括 Java 子进程。

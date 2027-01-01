@@ -91,7 +91,17 @@ export ASSETS="${ASSETS:?指定尚不存在的新资产 JSON 绝对路径}"
 cp -n "$NEW/configs/published_assets.example.json" "$DRAFT"
 ```
 
-准备 `source` 固定提交 `97ce17e498746b5d0c14a4f587e7c92753f5ecc2` 及 fullwiki 验证集。将 `adapter` 指向 `240691a96951b10e4474a9920fd235dd2b6c1d2c` 的未合并 LoRA 目录，含 adapter_config.json、adapter_model.safetensors 和作者原配 tokenizer.json、tokenizer_config.json、special_tokens_map.json。另核 `bge`、`chunks`、`lucene`、`dense`、建库记录摘要和许可，详见[固定版资产表](https://github.com/CathyMuo/work2_byd/blob/4726fd15e98fa1bccd5d5eefeda0340775262d75/docs/PUBLISHED_REPAIR_FACTORY_GUIDE.md)。缺合格索引按四天安排暂缓 GPU，不赶建大库。
+<a id="rag-asset-paths"></a>
+
+**填写 `adapter`、`bge` 和 `chunks`**。在 `DRAFT` 中填三个不同的本地绝对目录，表中所列文件直接平铺在对应目录下。预检报缺项时，先核对已有副本的路径和目录层级，排除软链接、缓存根目录和 LFS 指针。仅按已批准的渠道和许可准备缺件，核实来源后保留模板的固定版本。
+
+| 路径字段与固定发布页 | 用途和目录内的关键文件 | 版本字段与固定值 |
+|---|---|---|
+| `adapter` · [RAG-Gym/ReSearch-HotpotQA-DPO](https://huggingface.co/RAG-Gym/ReSearch-HotpotQA-DPO/tree/240691a96951b10e4474a9920fd235dd2b6c1d2c) | Llama 主策略加载的作者 DPO LoRA，保持未合并。放 `adapter_config.json`、`adapter_model.safetensors`（约 604 MB）和原配 `tokenizer.json`、`tokenizer_config.json`、`special_tokens_map.json` | `adapter_revision` = `240691a96951b10e4474a9920fd235dd2b6c1d2c` |
+| `bge` · [BAAI/bge-base-en-v1.5](https://huggingface.co/BAAI/bge-base-en-v1.5/tree/a5beb1e3e68b9ab74eb54cfd186867f64f240e1a) | 检索嵌入模型。核对 `config.json`、`model.safetensors`、`tokenizer.json`、`tokenizer_config.json` 和 `vocab.txt` | `bge_revision` = `a5beb1e3e68b9ab74eb54cfd186867f64f240e1a` |
+| `chunks` · [RAG-Gym/wiki_hotpotqa](https://huggingface.co/datasets/RAG-Gym/wiki_hotpotqa/tree/2b6bd8eaa166c815466b5cc9f1a3bbc34f40d288/chunk) | 检索语料。填 `wiki_hotpotqa/chunk/` 这一层，直接含 156 个分片（`AA.jsonl` 至 `FZ.jsonl`）。评测问答文件另放在 `source` 下 | `corpus_revision` = `2b6bd8eaa166c815466b5cc9f1a3bbc34f40d288` |
+
+`source` 固定在 `97ce17e498746b5d0c14a4f587e7c92753f5ecc2`，保留 `dataset/hotpotqa/hotpot_dev_fullwiki_v1.json`。两套索引须使用上述同版分块。`lucene` 填 BM25 索引目录（含 `segments_*`），`dense` 填用上述 BGE 构建的 FAISS HNSW 内积索引目录（含 `faiss.index` 和 `metadatas.jsonl`），勿填 BGE 权重目录。核对分块顺序和建库记录的 `index_recipe_sha256`，详见[固定版资产表](https://github.com/CathyMuo/work2_byd/blob/4726fd15e98fa1bccd5d5eefeda0340775262d75/docs/PUBLISHED_REPAIR_FACTORY_GUIDE.md)。四天内缺合格索引就暂缓 GPU，不赶建大库，CPU 任务独立继续。
 
 若上一步回执为 `flat_ready=true`，直接复用，零复制。只有 `flat_ready=false` 且确认允许复制时，先设置 `FLAT` 为仓外全新绝对路径。HF 缓存链接及带 README.md、无后缀许可证等不兼容布局均需这个步骤。目标父目录须存在，至少有 16,069,722,669 字节加 256 MiB 可用空间。只将十个推理文件物化为普通文件，授权材料仍须按许可保存，原目录不变。
 
