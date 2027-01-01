@@ -12,7 +12,7 @@
 
 ## 快速执行
 
-在当前发布仓运行 [连续脚本](../scripts/run_presubmission.sh)。先把本地路径设为环境变量。只做 CPU 时只需 `U1` 和 `RUNS`。GPU 路线另按第 2 节准备 `RG`、`GPU_OUT` 与 `ASSETS`。
+在当前发布仓运行 [连续脚本](../scripts/run_presubmission.sh)。先把本地路径设为环境变量。只做 CPU 时只需 `U1` 和 `RUNS`。GPU 路线先按第 2 节核验现有 Llama 和作者 DPO，再准备 `RG`、`GPU_OUT` 与 `ASSETS`。
 
 ```bash
 export U1="${U1:?先设置原 outputs/u1 的绝对路径}"
@@ -65,6 +65,47 @@ printf 'U1N 退出码 %s\n' "$cpu_rc"
 
 ## 2. 固定发布版只做 RAG-Gym
 
+### 2.1 先核基座，复用现有的官方 Llama
+
+**推荐核验现有 Llama-3.1-8B-Instruct。** 登记的主策略用 [Meta 基座](https://huggingface.co/meta-llama/Llama-3.1-8B-Instruct/tree/0e9e39f249a16976918f6564b8830bc894c89659) 加[作者 HotpotQA DPO LoRA](https://huggingface.co/RAG-Gym/ReSearch-HotpotQA-DPO/tree/240691a96951b10e4474a9920fd235dd2b6c1d2c)，子问答单独用未合并的同版基座。复用一份基座文件，运行时仍分别加载两套模型。BGE v1.5 与 BM25/HNSW 只做检索。任何臂都不用 Qwen3-8B，也不另开模型实验。CPU 复算无需上述资产。
+
+[本地核对工具](../scripts/prepare_llama_base.py)只读模型字节，在当前新发布版执行，不放入已登记工作树。它不下载、不解包、不导入模型。仅凭模型名、分片名和架构无法确认版本。按[官方固定清单](../configs/llama31_8b_instruct.files.json)核四个分片、索引、模型配置、生成配置和三份分词器文件，共十个文件。普通文件比 Git blob 标识。公开树遮挡了 LFS 内容摘要，分片用本地实算 SHA-256 生成标准 Git LFS v1 指针，再比指针长度和公开 Git blob 标识。模型须有合法使用权限。
+
+```bash
+export NEW="$(git rev-parse --show-toplevel)"
+export PY="$(command -v python3)"
+export RELEASE=4726fd15e98fa1bccd5d5eefeda0340775262d75
+export LLAMA="${LLAMA:?先指定实际基座目录的绝对路径，HF 缓存选具体 snapshots 版本目录}"
+"$PY" -I -B "$NEW/scripts/prepare_llama_base.py" --model-dir "$LLAMA"
+```
+
+核对回执的 `status=base_verified` 和 `revision=0e9e39f249a16976918f6564b8830bc894c89659`。这一步不写配置或启动推理。任何文件缺失、LFS 指针、同名异版、量化或已合并权重均不能替代；拒绝时先报告差异，不伪填版本号。现有 OUT **只做原基座的只读核对**，继续使用原配置文件、同一绝对路径、同一已登记提交和原 OUT，跳过下一段。若原绑定与固定版本不符，停下报告，勿改锁或重跑。
+
+### 2.2 仅全新 OUT 准备本地配置
+
+先确认没有同批已启动的 OUT。准备仓外资产草稿，或复用已有的未冻结草稿。新建草稿示例见下。用本地编辑器填写其他路径、已核实的来源和使用许可，保留模板中的基座占位，下一步自动填入。厂内不得自行修改登记或审批。
+
+```bash
+export DRAFT="${DRAFT:?指定本地草稿 JSON 的绝对路径}"
+export ASSETS="${ASSETS:?指定尚不存在的新资产 JSON 绝对路径}"
+cp -n "$NEW/configs/published_assets.example.json" "$DRAFT"
+```
+
+准备 `source` 固定提交 `97ce17e498746b5d0c14a4f587e7c92753f5ecc2` 及 fullwiki 验证集。将 `adapter` 指向 `240691a96951b10e4474a9920fd235dd2b6c1d2c` 的未合并 LoRA 目录，含 adapter_config.json、adapter_model.safetensors 和作者原配 tokenizer.json、tokenizer_config.json、special_tokens_map.json。另核 `bge`、`chunks`、`lucene`、`dense`、建库记录摘要和许可，详见[固定版资产表](https://github.com/CathyMuo/work2_byd/blob/4726fd15e98fa1bccd5d5eefeda0340775262d75/docs/PUBLISHED_REPAIR_FACTORY_GUIDE.md)。缺合格索引按四天安排暂缓 GPU，不赶建大库。
+
+若上一步回执为 `flat_ready=true`，直接复用，零复制。只有 `flat_ready=false` 且确认允许复制时，先设置 `FLAT` 为仓外全新绝对路径。HF 缓存链接及带 README.md、无后缀许可证等不兼容布局均需这个步骤。目标父目录须存在，至少有 16,069,722,669 字节加 256 MiB 可用空间。只将十个推理文件物化为普通文件，授权材料仍须按许可保存，原目录不变。
+
+```bash
+prepare=("$PY" -I -B "$NEW/scripts/prepare_llama_base.py" --model-dir "$LLAMA" --assets-in "$DRAFT" --assets-out "$ASSETS")
+# 直接复用时不要设置 FLAT。只有明确需要新目录时才设置 FLAT。
+if [ -n "${FLAT:-}" ]; then prepare+=(--materialize "$FLAT"); fi
+"${prepare[@]}"
+```
+
+必须看到 `config_created=true` 和 `flat_ready=true` 才使用这份副本。仅更新 `base` 与 `base_revision`，不会替你同意许可、准备适配器或批准用卡。目标已存在时拒绝，禁止用旧文件冒充新结果。回执的 `gpu_preflight=not_run` 表示尚未通过运行资产预检。
+
+### 2.3 回到登记版预检、小试和续跑
+
 从新版本仓读取本指南，实际 RAG 命令始终在登记发布版工作树中执行。优先查现有 OUT 的 `published.json`、`rag/plan.json`、`rag/assets.lock.json` 和已有状态。已有 OUT 使用原绝对路径、原提交、原资产和原环境续跑，原目录仍有执行者时只观察。已跑完的阶段直接验收，不能为新版指南重生成。若发现其他 SHA 或不明旧目录，保留现场并报告，不拼接、不自动新开批次。
 
 ```bash
@@ -95,13 +136,20 @@ printf 'RAG 预检退出码 %s\n' "$pre_rc"
 cat "$GPU_OUT/rag/preflight.status.json"
 ```
 
-缺件即报具体项。优先复用已冻结、同语料同版本的 BM25 和 BGE HNSW 索引。若无合格索引，本轮默认不从头下载或重建约 34 GB 级语料库。基座授权、原 LoRA、分词器、原 QA、语料、索引、依赖、可用单卡任一缺失都不要开生成。按固定指南先做无权重 `adapter_check`、`token_check`。仅预检成功、两项检查通过、批准持卡且尚需小试时执行下面命令。
+缺件即报具体项。优先复用已冻结、同语料同版本的 BM25 和 BGE HNSW 索引。若无合格索引，本轮默认不从头下载或重建约 34 GB 级语料库。基座授权、原 LoRA、分词器、原 QA、语料、索引、依赖、可用单卡任一缺失都不要开生成。按固定指南先做无权重 `adapter_check`、`token_check`。以下在同一终端执行。只有本次预检成功、两项检查通过、批准持卡且尚需小试时启动 pilot。原小试中断则原命令续跑，已完成阶段不重复启动。
 
 ```bash
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:?先设置获批的单张 GPU 编号}"
 export BATCH="${BATCH:?先设置实际资源批号}"
+rag_checks() (
+  cd "$RG" || exit 64
+  source_dir=$("$PY" -c 'import json,sys;print(json.load(open(sys.argv[1]))["source"])' "$ASSETS") || exit 2
+  dpo_dir=$("$PY" -c 'import json,sys;print(json.load(open(sys.argv[1]))["adapter"])' "$ASSETS") || exit 2
+  "$PY" -B -m work2.published.adapter_check --source "$source_dir" || exit 2
+  "$PY" -B -m work2.published.token_check --source "$source_dir" --adapter "$dpo_dir"
+)
 pilot_rc=0
-if [ "$pre_rc" = 0 ]; then
+if [ "$pre_rc" = 0 ] && rag_checks; then
   run_rag --stage pilot --assets "$ASSETS" --batch "$BATCH" --arms RNFU || pilot_rc=$?
   printf '小试退出码 %s\n' "$pilot_rc"
   cat "$GPU_OUT/rag/pilot.status.json"

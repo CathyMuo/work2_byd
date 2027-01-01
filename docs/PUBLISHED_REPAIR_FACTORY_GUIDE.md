@@ -1,6 +1,8 @@
 # 厂内 Claude Code｜已发表修复研究复核与同历史扩展
 
-四天投稿窗口先读[四天执行指南](PRESUBMISSION_FACTORY_GUIDE.md)。RAG-Gym 继续使用本登记版运行入口与原 OUT。
+四天投稿窗口先读[四天执行指南](PRESUBMISSION_FACTORY_GUIDE.md)。RAG-Gym 使用独立的 `4726fd15e98fa1bccd5d5eefeda0340775262d75` 工作树与原 OUT。下面涉及模型运行的命令须在该工作树中执行。
+
+**有现成 Llama 时**，先在当前发布版按[四天指南第 2 节](PRESUBMISSION_FACTORY_GUIDE.md)运行[基座核对工具](../scripts/prepare_llama_base.py)。登记固定 Llama-3.1-8B-Instruct 基座，主策略加载作者 DPO LoRA，子问答独立加载同版未合并基座。BGE 与 BM25 仅检索，不换 Qwen3-8B。只有全新任务才生成新配置副本，原 OUT 使用原配置、原路径与原提交。核实基座不能代替授权、适配器、分词器、语料和索引预检。四天内缺合格索引默认不从头建库。
 
 项目预登记号 **`W2-EXT-20270101-01` 已签发**。先核对[冻结协议](../research/PUBLISHED_REPAIR_PROTOCOL.md)和[登记记录](../configs/published_release.json)。先做 32 题小试，小试通过版本、覆盖和恢复核验，且实际资源批准范围足以覆盖预计开销时，可在同一版本继续到 1,000 题。厂内不改代码、协议、登记或旧工件，只填真实资源批号和本地资产信息。以下命令从发布仓根目录运行。独立于[旧 A/B/C 队列](SUPPLEMENT_FACTORY_GUIDE.md)，已完成的旧任务不重跑。不要把新 OUT 放进旧 OUT。
 
@@ -72,7 +74,7 @@ DPO=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["adapter"])'
 cat "$OUT/rag/preflight.status.json"
 ```
 
-先确认双路融合、状态、评分、完整模板 R/F 长度相同且 N 较短。文件预检 `scope=files_only` 只表示资产和依赖清点通过，不保证显存、索引内容或真实生成通过。基座与 BGE 的来源提交及语料版本由准备方核实，程序再冻结实际字节供恢复；不能由本地摘要推断历史作者版本。清单可能有私有路径，勿回传。登记待签发时停在这里。
+先确认双路融合、状态、评分、完整模板 R/F 长度相同且 N 较短。文件预检 `scope=files_only` 只表示资产和依赖清点通过，不保证显存、索引内容或真实生成通过。先用新版本准备工具核基座字节，BGE 来源提交及语料版本由准备方核实，程序再冻结实际字节供恢复；不能由本地摘要推断历史作者版本。清单可能有私有路径，勿回传。登记待签发时停在这里。
 
 ## 3. 连续执行、小试与全量
 
