@@ -1,7 +1,8 @@
 {
   "registration": "W2-EXT-20270101-01",
-  "status": "proposed",
-  "source_commit": "",
-  "protocol_sha256": "",
-  "allow_full": false
+  "status": "issued",
+  "source_commit": "6a056a819e9254c23d07b264d3e98ab1f76fdff2",
+  "protocol_sha256": "650c722f0ed9618d89365c1f551a02cb70eb84fef472afbb3be488a9f4b47b74",
+  "allow_full": true,
+  "issued_at": "2027-01-01T16:50:00+08:00"
 }

@@ -1,6 +1,6 @@
 # 厂内 Claude Code｜已发表修复研究复核与同历史扩展
 
-先读[候选协议](../research/PUBLISHED_REPAIR_PROTOCOL.md)和[登记状态](../configs/published_release.json)。建议号 `W2-EXT-20270101-01` 已预填，只有项目侧签发后才可生成。厂内不改代码、协议、登记或旧工件，只填真实资源批号和本地资产信息。以下命令从发布仓根目录运行。独立于[旧 A/B/C 队列](SUPPLEMENT_FACTORY_GUIDE.md)，已完成的旧任务不重跑。不要把新 OUT 放进旧 OUT。
+项目预登记号 **`W2-EXT-20270101-01` 已签发**。先核对[冻结协议](../research/PUBLISHED_REPAIR_PROTOCOL.md)和[登记记录](../configs/published_release.json)。先做 32 题小试，小试通过版本、覆盖和恢复核验，且实际资源批准范围足以覆盖预计开销时，可在同一版本继续到 1,000 题。厂内不改代码、协议、登记或旧工件，只填真实资源批号和本地资产信息。以下命令从发布仓根目录运行。独立于[旧 A/B/C 队列](SUPPLEMENT_FACTORY_GUIDE.md)，已完成的旧任务不重跑。不要把新 OUT 放进旧 OUT。
 
 ## 1. 快进和 CPU 验收
 
@@ -77,10 +77,8 @@ cat "$OUT/rag/preflight.status.json"
 项目侧签发时须确认生成尚未开始，在登记文件单独记录 `status=issued`、冻结代码的完整祖先提交 `source_commit`、协议字节摘要 `protocol_sha256` 及是否允许小试达标后继续全量的 `allow_full`。厂内不得自行签发或改开关。若只放行小试就只跑 pilot。版本变更一律新 OUT，旧 OUT 由原版工作树恢复。为同批次无损续跑，应在签发时确定是否条件放行全量。
 
 ```bash
-read -r -p '实际资源批号 ' BATCH
-export BATCH
-read -r -p '获准的单张 GPU 编号 ' CUDA_VISIBLE_DEVICES
-export CUDA_VISIBLE_DEVICES
+export BATCH="${BATCH:?先设置为实际资源批号}"
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:?先设置为获准的一张 GPU 的编号}"
 bash scripts/run_published_repair.sh "$OUT" "$ASSETS" pilot "$BATCH"
 cat "$OUT/rag/pilot.status.json"
 cat "$OUT/rag/pilot.json"
