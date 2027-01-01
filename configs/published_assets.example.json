@@ -1,0 +1,15 @@
+{
+  "source": "/absolute/path/RAG-Gym",
+  "adapter": "/absolute/path/ReSearch-HotpotQA-DPO",
+  "base": "/absolute/path/Meta-Llama-3.1-8B-Instruct",
+  "bge": "/absolute/path/bge-base-en-v1.5",
+  "chunks": "/absolute/path/wiki_hotpotqa/chunk",
+  "lucene": "/absolute/path/bm25",
+  "dense": "/absolute/path/BAAI/bge-base-en-v1.5",
+  "base_revision": "0e9e39f249a16976918f6564b8830bc894c89659",
+  "bge_revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a",
+  "adapter_revision": "240691a96951b10e4474a9920fd235dd2b6c1d2c",
+  "corpus_revision": "2b6bd8eaa166c815466b5cc9f1a3bbc34f40d288",
+  "index_recipe_sha256": "",
+  "licenses_accepted": false
+}

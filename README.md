@@ -1,3 +1,5 @@
+**独立扩展入口**　[CUADebug 表核算和 RAG-Gym 同历史扩展](docs/PUBLISHED_REPAIR_FACTORY_GUIDE.md)使用全新输出目录。无需重跑旧 A/B/C。真实生成前核对项目登记状态。
+
 **补充实验执行入口**　从[厂内 Claude Code 连续执行指南](docs/SUPPLEMENT_FACTORY_GUIDE.md)开始。先做 C1/C2 公开复算和 A/B 的 CPU 冻结，再按[配对协议](docs/PAIRED_PROTOCOL.md)核验显示与输入，取得批准后继续冒烟与正式重放。
 
 **2026-10-27 U1 / U2 / HR2 已完成**：H1 在 7/7 个智能体上确认，H3 未确认（降为次要分析），U2 两个已发表方法都确认 H1，HR2 只有 PPO 有效。见 [结果与决策](research/U1_U2_HR2_RESULTS_AND_DECISION.md)。

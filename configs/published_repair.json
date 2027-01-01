@@ -1,0 +1,34 @@
+{
+  "upstream": "97ce17e498746b5d0c14a4f587e7c92753f5ecc2",
+  "sources": {
+    "rag_gym/envs/state.py": "571ee36a396ca59e36cd6ff7fea7b4b51486678a18d539fd74ada9aad1fbcb20",
+    "rag_gym/envs/action.py": "b93d3765ce90356fa785a36cf6f3e3ff6b293164a4de125cd7c03e5426ab0d4b",
+    "rag_gym/envs/env.py": "f53d65a6709fdf8d46ade88585634606b4ca49aaf92814eca6176860c7141347",
+    "rag_gym/envs/IR.py": "4a53dd483fd4a87b1be85c1e0b8fb566e6ec45a1a28b17dd68916c2c0c8f7915",
+    "rag_gym/agents/research.py": "5b31d10d59ef9d062f4374ee8f22479ee42018185be38214b2aaf702275ac4ca",
+    "src/hotpot_evaluate_v1.py": "0812778100e0781d10ffca4194e7f3a5233be97102590f77be6a97cbdefda89d",
+    "src/evaluate.py": "b89beddca663aa9bc70150785cfd5533a54d2f9e4cdfe2a14c28663cfc489531"
+  },
+  "adapter": "240691a96951b10e4474a9920fd235dd2b6c1d2c",
+  "adapter_config": "48add271e392d36d326b195633f10e002b241f313c1df95aba86ce8b67b0dfc2",
+  "wiki": "2b6bd8eaa166c815466b5cc9f1a3bbc34f40d288",
+  "base_name": "meta-llama/Meta-Llama-3.1-8B-Instruct",
+  "questions": "dataset/hotpotqa/hotpot_dev_fullwiki_v1.json",
+  "seed": 17,
+  "max_iter": 10,
+  "max_new_tokens": 2048,
+  "date_string": "01 Jan 2027",
+  "k": 32,
+  "rrf_k": 60,
+  "pilot": 32,
+  "n": 1000,
+  "base_revision": "0e9e39f249a16976918f6564b8830bc894c89659",
+  "bge_revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a",
+  "adapter_sha256": "2d4553060a10d1723f4f45027130bb32b49f4a301a4f16d46fcffb2cf682d324",
+  "questions_blob": "5c14c9442736e3e9e57f5d63073fbc7ed6b38121",
+  "chunks_digest": "e20c09a1023ea3d99ba6ac99e0d6c1edc9568f58fe3f4fd240fc6b5f353fc2f8",
+  "adapter_tokenizer": {
+    "tokenizer.json": "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b",
+    "tokenizer_config.json": "7f6d3690cd022f741a9c3bd017cb33695e68f2ddbae2136ac11e2fc9878388bd"
+  }
+}
