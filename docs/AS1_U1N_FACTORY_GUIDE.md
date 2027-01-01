@@ -1,5 +1,7 @@
 # AS1 / U1N 厂内执行指导
 
+**投稿前四天优先看[一次执行指南](PRESUBMISSION_FACTORY_GUIDE.md)**。只读既有 U1N，按条件续跑固定登记版 RAG-Gym。请勿重跑老实验。
+
 更新：2026-11-02　协议：`research/AS1_U1N_PROTOCOL.md`（运行前冻结）　脚本：`scripts/run_as1u1n.sh`
 
 **做什么**：在 H1 主表的 14 个 RL 智能体上补两项实验。
