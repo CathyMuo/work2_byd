@@ -1,5 +1,7 @@
 # 厂内 Claude Code｜已发表修复研究复核与同历史扩展
 
+四天投稿窗口先读[四天执行指南](PRESUBMISSION_FACTORY_GUIDE.md)。RAG-Gym 继续使用本登记版运行入口与原 OUT。
+
 项目预登记号 **`W2-EXT-20270101-01` 已签发**。先核对[冻结协议](../research/PUBLISHED_REPAIR_PROTOCOL.md)和[登记记录](../configs/published_release.json)。先做 32 题小试，小试通过版本、覆盖和恢复核验，且实际资源批准范围足以覆盖预计开销时，可在同一版本继续到 1,000 题。厂内不改代码、协议、登记或旧工件，只填真实资源批号和本地资产信息。以下命令从发布仓根目录运行。独立于[旧 A/B/C 队列](SUPPLEMENT_FACTORY_GUIDE.md)，已完成的旧任务不重跑。不要把新 OUT 放进旧 OUT。
 
 ## 1. 快进和 CPU 验收

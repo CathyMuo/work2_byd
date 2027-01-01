@@ -10,6 +10,31 @@
 
 既有 A/B/C 若完成就跳过。未完项按[原指南](SUPPLEMENT_FACTORY_GUIDE.md)在旧版本和原 OUT 续接，逐项记录状态。勿串成遇错即停的命令。新任务不走 CUADebug 队列，不开 GUI，不重跑 U1N、AS1 或历史模型，不用替代模型。不要把额外工作塞进旧输出目录。
 
+## 快速执行
+
+在当前发布仓运行 [连续脚本](../scripts/run_presubmission.sh)。先把本地路径设为环境变量。只做 CPU 时只需 `U1` 和 `RUNS`。GPU 路线另按第 2 节准备 `RG`、`GPU_OUT` 与 `ASSETS`。
+
+```bash
+export U1="${U1:?先设置原 outputs/u1 的绝对路径}"
+export RUNS="${RUNS:?先设置历史输出之外的运行目录}"
+bash scripts/run_presubmission.sh --u1-root "$U1" --out "$RUNS"
+```
+
+要同时核两项，用下列参数 **替代** 上一条 CPU 命令。默认只执行 CPU 和 GPU 资产预检。需要开小试时，先设置实际资源批号和获批的单张 GPU，再显式指定 `pilot`。
+
+```bash
+queue=(--u1-root "$U1" --out "$RUNS" --rag-repo "$RG" --rag-out "$GPU_OUT" --assets "$ASSETS")
+bash scripts/run_presubmission.sh "${queue[@]}"
+```
+
+已核准小试的执行者可从同样的参数直接走下列入口。用已批准的单卡设置 `CUDA_VISIBLE_DEVICES` 后再执行。
+
+```bash
+bash scripts/run_presubmission.sh "${queue[@]}" --rag-stage pilot --batch "${BATCH:?先设置实际资源批号}"
+```
+
+脚本先出 CPU 路径，再独立执行已选 RAG-Gym 阶段。退出掩码 1 为 CPU 未齐、2 为 RAG 未齐、3 为两项均未齐。小试与全量使用同一个 `GPU_OUT`。全量按下文实测预算核准后显式运行。CPU 每次写进新的 `RUNS/cpu-*/result/`，第 3 节回传时用实际打印的结果目录设置 `CPU_OUT`。
+
 ## 1. 当前发布版只做 CPU
 
 在已批准的同步环境快进，运行中的旧目录不要切分支。无网络环境使用已核验的本地发布副本。禁用强推、重置和在厂内改协议。停在错误版本时先核实再运行。
@@ -21,9 +46,8 @@ git rev-parse HEAD
 export NEW="$(git rev-parse --show-toplevel)"
 export PY="$(command -v python3)"
 export RELEASE=4726fd15e98fa1bccd5d5eefeda0340775262d75
-read -r -p '原 outputs/u1 的绝对路径 ' U1
-read -r -p '新建 CPU 输出目录的绝对路径 ' CPU_OUT
-export U1 CPU_OUT
+export U1="${U1:?先设置原 outputs/u1 的绝对路径}"
+export CPU_OUT="${CPU_OUT:?先设置新建 CPU 输出目录的绝对路径}"
 cd "$NEW"
 "$PY" -B -m unittest discover -s tests -p test_u1n_pairs.py
 cpu_rc=0
@@ -45,10 +69,9 @@ printf 'U1N 退出码 %s\n' "$cpu_rc"
 
 ```bash
 cd "$NEW"
-read -r -p '登记版工作树绝对路径，已有则复用 ' RG
-read -r -p 'RAG 原 OUT 或确认从未跑过后指定的新绝对路径 ' GPU_OUT
-read -r -p '已核本地资产 JSON 绝对路径 ' ASSETS
-export RG GPU_OUT ASSETS
+export RG="${RG:?先设置登记版工作树路径}"
+export GPU_OUT="${GPU_OUT:?先设置旧 OUT 或新任务的固定 OUT}"
+export ASSETS="${ASSETS:?先设置已核本地资产 JSON 路径}"
 if [ ! -e "$RG" ]; then
   git worktree add --detach "$RG" "$RELEASE"
 fi
@@ -75,9 +98,8 @@ cat "$GPU_OUT/rag/preflight.status.json"
 缺件即报具体项。优先复用已冻结、同语料同版本的 BM25 和 BGE HNSW 索引。若无合格索引，本轮默认不从头下载或重建约 34 GB 级语料库。基座授权、原 LoRA、分词器、原 QA、语料、索引、依赖、可用单卡任一缺失都不要开生成。按固定指南先做无权重 `adapter_check`、`token_check`。仅预检成功、两项检查通过、批准持卡且尚需小试时执行下面命令。
 
 ```bash
-read -r -p '获批单张 GPU 编号 ' CUDA_VISIBLE_DEVICES
-read -r -p '真实资源批号 ' BATCH
-export CUDA_VISIBLE_DEVICES BATCH
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:?先设置获批的单张 GPU 编号}"
+export BATCH="${BATCH:?先设置实际资源批号}"
 pilot_rc=0
 if [ "$pre_rc" = 0 ]; then
   run_rag --stage pilot --assets "$ASSETS" --batch "$BATCH" --arms RNFU || pilot_rc=$?
@@ -93,7 +115,15 @@ fi
 **排期建议，非登记判据。** 用一张卡的实际持卡墙钟，计入启动、等待、断点重算，调度器账单优先。保守用小试全流程小时数乘 968/32，再留 30% 波动和至少 2 小时核验。下例填距收证窗口的小时数，已先从投稿剩余时长扣除 24 小时。若卡时或墙钟不足，不启动全量。已有进度按实际剩余题数估算。
 
 ```bash
-"$PY" -c 't=float(input("32题实际单卡小时 ")); h=float(input("距收证剩余小时 ")); g=float(input("获批剩余卡时 ")); n=int(input("尚未完成题数 ")); cost=t*n/32*1.30; print("预计卡时",round(cost,2),"含核验所需小时",round(cost+2,2),"排期可容纳",cost<=g and cost+2<=h)'
+"$PY" - "${PILOT_HOURS:?32 题实际单卡小时}" "${HOURS_TO_EVIDENCE:?距收证剩余小时}" "${GPU_HOURS_LEFT:?获批剩余卡时}" "${ITEMS_LEFT:-968}" <<'PY_BUDGET'
+import sys
+pilot, available, gpu = map(float, sys.argv[1:4])
+remaining = int(sys.argv[4])
+assert pilot > 0 and available >= 0 and gpu >= 0 and 0 <= remaining <= 968
+cost = pilot * remaining / 32 * 1.30
+print("预计卡时", round(cost, 2), "含核验所需小时", round(cost + 2, 2),
+      "排期可容纳", cost <= gpu and cost + 2 <= available)
+PY_BUDGET
 ```
 
 仅在小试、版本、保真、资源和收证时间都合格时运行。中断后原命令、原目录续跑。禁止绕过检查或为了四天窗口硬杀进程。
@@ -108,7 +138,7 @@ run_rag --stage report --scope full
 CPU 可先交，不等 GPU。新建空的回传目录，只收以下匿名汇总。RAG 只到小试时选 pilot；有全量时另核 full。报告重算如与生成汇总不符，保留两者并报告，不作通过。无 RAG 结果就只报缺项，跳过对应命令。
 
 ```bash
-read -r -p '全新匿名汇总目录绝对路径 ' RETURN
+export RETURN="${RETURN:?先设置全新匿名汇总目录的绝对路径}"
 mkdir -m 700 "$RETURN"
 if [ -f "$CPU_OUT/u1n_pairs.json" ]; then cp -n "$CPU_OUT/u1n_pairs.json" "$RETURN/"; fi
 for scope in pilot full; do
